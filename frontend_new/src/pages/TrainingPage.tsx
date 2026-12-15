@@ -11,6 +11,12 @@ import { challengeService, isTrainingCardPending, CHALLENGE_START_MS, CHALLENGE_
 import { Rack3D } from '../components/Training/Rack3D';
 import { CheresBilan, CheresIntro } from '../components/Training/CheresUi';
 import { MotsRevises } from '../components/Training/MotsRevises';
+import { ChoixDuLot } from '../components/Training/ChoixDuLot';
+import {
+    appliquerIssue, noterGrilleDuLot, premierCoup, restants, CLE_DU_MODE,
+    type CleRevue, type EtatLot, type IssueGrille, type RevueLot,
+} from '../services/trainingProgressService';
+import { PROGRAMMES } from '../data/programmesClub';
 import { noterExercice } from '../services/trainingHistory';
 import { MoveChecker } from '../engine/services/MoveChecker';
 import { LETTRES_CHERES, introCheresVue, leconDuTop, marquerIntroCheresVue, type LigneBilan } from '../components/Training/cheres';
@@ -22,7 +28,7 @@ import { useTouchDragDrop } from '../hooks/useTouchDragDrop';
 import type { XPReward, WordMastery } from '../types';
 import { clsx } from 'clsx';
 import confetti from 'canvas-confetti';
-import { RefreshCw, Check, Eye, Flame, Star, Loader2, AlertTriangle, Undo2, Shuffle, ArrowRight, ZoomIn, ZoomOut, X, SkipForward, LogIn, Dumbbell, Trophy, Layers, Gem, BookOpenCheck } from 'lucide-react';
+import { RefreshCw, Check, Eye, Flame, Star, Loader2, AlertTriangle, Undo2, Shuffle, ArrowRight, ZoomIn, ZoomOut, X, SkipForward, LogIn, Dumbbell, Trophy, Layers, Gem, BookOpenCheck, ListChecks } from 'lucide-react';
 
 const MODE_KEY = 'faizers_training_mode';
 const ZOOM_KEY = 'faizers_training_zoom';
@@ -114,6 +120,13 @@ const TrainingPage: React.FC = () => {
     const [introCheres, setIntroCheres] = useState(() => !introCheresVue());
     /** La liste des mots deja travailles (KPI de l'entrainement). */
     const [voirMots, setVoirMots] = useState(false);
+    /** Revision d'un lot sur plateau : le lot, ses mots, et son avancement en base. */
+    const [revue, setRevue] = useState<{ cle: CleRevue; lot: number; mots: string[]; etat: RevueLot | null } | null>(null);
+    // Lu par startNewBatch et nextPuzzle, appeles depuis des fermetures plus anciennes que le rendu
+    const revueRef = useRef(revue);
+    const majRevue = (r: typeof revue) => { revueRef.current = r; setRevue(r); };
+    const [revueFinie, setRevueFinie] = useState(false);
+    const [voirLots, setVoirLots] = useState(false);
     /** Le lot se calcule encore (les grilles arrivent une a une). */
     const generationEnCours = useRef(false);
     /** Le joueur a fini les grilles deja pretes : la suivante s'affichera des qu'elle arrive. */
@@ -285,7 +298,9 @@ const TrainingPage: React.FC = () => {
         setMode(m);
         try { localStorage.setItem(MODE_KEY, m); } catch { /* preference non conservee */ }
         if (m === 'cap') capLance.current = true;
-        startNewBatch(m);
+        majRevue(null);
+        setRevueFinie(false);
+        startNewBatch(m, null);
     };
 
     /** Les verbes du training CAP encore a retrouver, les plus resistants d'abord. */
@@ -294,7 +309,7 @@ const TrainingPage: React.FC = () => {
         .sort(([, a], [, b]) => (b.misses - b.hits) - (a.misses - a.hits) || a.addedAt - b.addedAt)
         .map(([verbe, carte]) => ({ verbe, lot: carte.lot, misses: carte.misses }));
 
-    const startNewBatch = async (m: TrainingMode = mode) => {
+    const startNewBatch = async (m: TrainingMode = mode, r: typeof revue = revueRef.current) => {
         // Un lot arrivant par morceaux, il faut savoir a quel lot chaque
         // exercice appartient : sans ce jeton, le double montage de
         // `StrictMode` (et un clic de plus sur « nouveau lot ») empilaient deux
@@ -324,12 +339,27 @@ const TrainingPage: React.FC = () => {
             }
             EngineWorkerClient.getInstance().setProgressListener(setProgress);
 
+            // Revision d'un lot : une grille par mot encore a retrouver, dans le desordre.
+            // Les mots rates reviennent au lot suivant, jusqu'a ce que tout soit retrouve.
+            let aReviser: string[] = [];
+            if (r) {
+                aReviser = restants(r.mots, r.etat);
+                for (let i = aReviser.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [aReviser[i], aReviser[j]] = [aReviser[j], aReviser[i]];
+                }
+                if (aReviser.length === 0) {
+                    setRevueFinie(true);
+                    return;
+                }
+            }
+
             // Le premier exercice s'affiche des qu'il est pret, les suivants se
             // calculent pendant que le joueur cherche. Auparavant les cinq
             // etaient generes en serie avant le premier pixel utile.
             let first = true;
             generationEnCours.current = true;
-            const lot = await generateBatch(5, (puzzle, index) => {
+            const lot = await generateBatch(r ? aReviser.length : 5, (puzzle, index) => {
                 if (batchToken.current !== token) return;
                 setPuzzles(prev => [...prev, puzzle]);
                 if (first) {
@@ -344,14 +374,22 @@ const TrainingPage: React.FC = () => {
                 }
             }, m, m === 'cap' ? {
                 verbes,
+            } : undefined, r ? {
+                cle: r.cle, lot: r.lot, mots: aReviser,
+                onInjouable: (mot) => { void noterIssue(r.cle, r.lot, mot, 'injouable'); },
             } : undefined);
             if (batchToken.current !== token) return;
             generationEnCours.current = false;
+            // Aucun mot restant n'a pu donner de grille : le lot est fini
+            if (r && lot.length === 0) {
+                setRevueFinie(true);
+                return;
+            }
             // Le joueur attendait une grille qui ne viendra pas (lot plus court) : fin du lot
             if (attenteSuivante.current) {
                 attenteSuivante.current = false;
                 setAttente(false);
-                if (m === 'cheres' && lot.length > 0) setVoirBilan(true);
+                if (m === 'cheres' && lot.length > 0 && !r) setVoirBilan(true);
                 else startNewBatch(m);
             }
         } catch (e) {
@@ -448,6 +486,32 @@ const TrainingPage: React.FC = () => {
         );
     };
 
+    /** Inscrit l'issue d'une grille du lot : tout de suite a l'ecran, puis en base. */
+    const noterIssue = async (cle: CleRevue, lot: number, mot: string, issue: IssueGrille) => {
+        const cur = revueRef.current;
+        if (!cur || cur.cle !== cle || cur.lot !== lot) return;
+        majRevue({ ...cur, etat: appliquerIssue(cur.etat, cur.mots, mot, issue) });
+        const enBase = await noterGrilleDuLot(slug, cle, lot, mot, issue);
+        const now = revueRef.current;
+        if (enBase && now && now.cle === cle && now.lot === lot) majRevue({ ...now, etat: enBase });
+    };
+
+    const commencerRevue = (e: EtatLot) => {
+        const cle = CLE_DU_MODE[mode];
+        if (!cle) return;
+        setVoirLots(false);
+        setRevueFinie(false);
+        const r = { cle, lot: e.lot, mots: e.mots, etat: e.revue };
+        majRevue(r);
+        startNewBatch(mode, r);
+    };
+
+    const quitterRevue = () => {
+        majRevue(null);
+        setRevueFinie(false);
+        startNewBatch(mode, null);
+    };
+
     const enregistrer = async (puzzle: Puzzle, correct: boolean, review: MoveReview | null, title: string) => {
         const responseTime = Date.now() - puzzleStartTime;
         await suivreExercice(puzzle, correct ? 'trouve' : 'solution');
@@ -461,7 +525,10 @@ const TrainingPage: React.FC = () => {
             score: correct ? (review?.verdict.score ?? 0) : 0,
             top: review?.top?.score ?? puzzle.solution.score,
             origine: puzzle.origine?.verbe,
+            secondes: Math.round(responseTime / 1000),
+            lot: puzzle.revue?.lot,
         });
+        if (puzzle.revue) void noterIssue(puzzle.revue.cle, puzzle.revue.lot, puzzle.revue.mot, correct ? 'trouve' : 'rate');
 
         if (correct && review?.verdict.word) {
             setMonCoup({ word: review.verdict.word, score: review.verdict.score ?? 0 });
@@ -515,7 +582,7 @@ const TrainingPage: React.FC = () => {
                 puzzle.boardConfig.initialTiles,
                 placedTiles.map(t => ({ row: t.row, col: t.col, char: t.char })),
                 puzzle.rack,
-                puzzle.origine?.source === 'cap' ? puzzle.origine.verbe : undefined,
+                puzzle.origine?.source === 'cap' || puzzle.revue?.cle === 'verbes' ? puzzle.origine?.verbe : undefined,
                 mode === 'cheres'
             );
         } catch (e) {
@@ -570,7 +637,15 @@ const TrainingPage: React.FC = () => {
             return;
         }
 
-        const targetFound = played === expected || review.matchesVerb;
+        const targetFound = played === expected || review.matchesVerb
+            || (puzzle.revue?.cle === 'sept' || puzzle.revue?.cle === 'longs') && PROGRAMMES[puzzle.revue.cle].solutions(puzzle.revue.mot).includes(played);
+        // Revision d'un lot : un autre scrabble est jouable, mais ce n'est pas le mot du lot
+        if (!targetFound && puzzle.revue && puzzle.revue.cle !== 'cheres') {
+            resolvingPuzzle.current = false;
+            setFeedback('alternative');
+            setRefusal(`${played} est bien jouable (${verdict.score} pts), mais ce n’est pas le mot du lot ${puzzle.revue.lot} à retrouver. Cherche encore.`);
+            return;
+        }
         if (!targetFound && puzzle.origine?.source === 'cap') {
             resolvingPuzzle.current = false;
             setFeedback('alternative');
@@ -631,11 +706,16 @@ const TrainingPage: React.FC = () => {
             score: 0,
             top: puzzle.solution.score,
             origine: puzzle.origine?.verbe,
+            secondes: Math.round((Date.now() - puzzleStartTime) / 1000),
+            lot: puzzle.revue?.lot,
         });
+        if (puzzle.revue) void noterIssue(puzzle.revue.cle, puzzle.revue.lot, puzzle.revue.mot, 'rate');
         if (puzzle.origine?.source.startsWith('cheres-')) {
             setBilan(prev => [...prev, { mot: puzzle.solution.word, statut: 'passe', score: 0, top: puzzle.solution.score }]);
         }
-        setAnnonce(puzzle.origine?.source === 'cap'
+        setAnnonce(puzzle.revue
+            ? `Passé : ce mot du lot ${puzzle.revue.lot} reviendra avant la fin de la révision.`
+            : puzzle.origine?.source === 'cap'
             ? 'Passé : ce verbe reste dans ton training CAP et reviendra.'
             : 'Passé sans voir la réponse : ce tirage reviendra plus tard.');
         if (annonceTimer.current) clearTimeout(annonceTimer.current);
@@ -680,7 +760,7 @@ const TrainingPage: React.FC = () => {
             // le lot en cours pour en recommencer un (ce qui arrivait avant).
             attenteSuivante.current = true;
             setAttente(true);
-        } else if (mode === 'cheres') {
+        } else if (mode === 'cheres' && !revueRef.current) {
             setVoirBilan(true);
         } else {
             startNewBatch();
@@ -794,6 +874,7 @@ const TrainingPage: React.FC = () => {
         <div className="h-full min-h-0 flex flex-col bg-slate-50">
             {introOverlay}
             {voirMots && <MotsRevises onClose={() => setVoirMots(false)} />}
+            {voirLots && CLE_DU_MODE[mode] && <ChoixDuLot cle={CLE_DU_MODE[mode]!} slug={slug} onChoisir={commencerRevue} onClose={() => setVoirLots(false)} onVoirMots={() => { setVoirLots(false); setVoirMots(true); }} />}
             {(mode === 'cheres' && voirBilan) && <div className="shrink-0 flex items-center gap-2 border-b border-slate-200 bg-white px-3 h-11">
                 <h1 className="hidden lg:block text-lg font-bold text-slate-800 mr-1">Entraînement</h1>
                 {boutonsMode}
@@ -926,6 +1007,35 @@ const TrainingPage: React.FC = () => {
         );
     }
 
+    if (revue && revueFinie) {
+        const { du1er, jouables } = premierCoup(revue.etat);
+        const injouables = Object.keys(revue.etat?.injouables ?? {}).length;
+        return renderState(
+            <div data-testid="training-revue-finie" className="h-full flex flex-col items-center justify-center gap-4 px-6 text-center">
+                <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                    <Trophy className="w-7 h-7" />
+                </div>
+                <div className="max-w-sm space-y-1.5">
+                    <h2 className="text-lg font-bold text-slate-800">Lot {revue.lot} révisé sur plateau</h2>
+                    <p className="text-sm text-slate-600">
+                        <strong className="text-2xl font-black tabular-nums text-emerald-700">{du1er}/{jouables}</strong> retrouvés du premier coup.
+                    </p>
+                    {injouables > 0 && (
+                        <p className="text-xs text-slate-400">{injouables} mot{injouables > 1 ? 's' : ''} sans grille possible, compté{injouables > 1 ? 's' : ''} comme fait{injouables > 1 ? 's' : ''}.</p>
+                    )}
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2 w-full max-w-xs sm:max-w-sm">
+                    <button onClick={() => setVoirLots(true)} className="flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 transition-colors">
+                        Réviser un autre lot
+                    </button>
+                    <button onClick={quitterRevue} className="flex-1 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-sm hover:bg-slate-50 transition-colors">
+                        Reprendre l’entraînement
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
     if (mode === 'cheres' && voirBilan) {
         return renderState(<CheresBilan lignes={bilan} connecte={!!pseudo} onRejouer={() => startNewBatch('cheres')} />);
     }
@@ -976,12 +1086,13 @@ const TrainingPage: React.FC = () => {
         >
             {introOverlay}
             {voirMots && <MotsRevises onClose={() => setVoirMots(false)} />}
+            {voirLots && CLE_DU_MODE[mode] && <ChoixDuLot cle={CLE_DU_MODE[mode]!} slug={slug} onChoisir={commencerRevue} onClose={() => setVoirLots(false)} onVoirMots={() => { setVoirLots(false); setVoirMots(true); }} />}
             {/* En-tete */}
             <div className="bg-white/80 backdrop-blur-sm border-b border-slate-200/60 pl-3 pr-1.5 sm:px-4 h-11 flex justify-between items-center gap-2 z-30 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                     <h1 className="hidden lg:block text-lg font-bold text-slate-800 mr-1">Entraînement</h1>
                     {boutonsMode}
-                    <span className="text-xs text-slate-400 font-medium tabular-nums">
+                    <span className="hidden sm:inline text-xs text-slate-400 font-medium tabular-nums">
                         {currentPuzzleIndex + 1}/{puzzles.length}
                     </span>
                     <span className={clsx(
@@ -1008,12 +1119,23 @@ const TrainingPage: React.FC = () => {
                             <span className="font-bold text-sm">{userProgress.totalXP}</span>
                         </div>
                     )}
+                    {CLE_DU_MODE[mode] && (
+                        <button
+                            onClick={() => setVoirLots(true)}
+                            data-testid="training-reviser-lot"
+                            title="Réviser un lot"
+                            aria-label="Réviser un lot"
+                            className={clsx(iconeHeader, revue && 'text-emerald-600 bg-emerald-50')}
+                        >
+                            <ListChecks className="w-[18px] h-[18px]" />
+                        </button>
+                    )}
                     <button
                         onClick={() => setVoirMots(true)}
                         data-testid="training-mes-mots"
                         title="Mes mots révisés"
                         aria-label="Mes mots révisés"
-                        className={iconeHeader}
+                        className={clsx(iconeHeader, 'hidden sm:inline-flex')}
                     >
                         <BookOpenCheck className="w-[18px] h-[18px]" />
                     </button>
@@ -1044,6 +1166,22 @@ const TrainingPage: React.FC = () => {
                 </div>
             </div>
 
+            {revue && (() => {
+                const trouves = Object.keys(revue.etat?.trouves ?? {}).length;
+                return (
+                    <div data-testid="training-revue-strip" className="shrink-0 bg-emerald-800 text-white px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
+                        <p className="flex items-center gap-1.5 min-w-0 truncate">
+                            <ListChecks className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
+                            <span className="font-bold text-emerald-100">Révision · Lot {revue.lot}</span>
+                            <span className="tabular-nums"><strong data-testid="training-revue-trouves">{trouves}</strong>/{revue.mots.length} retrouvés</span>
+                        </p>
+                        <div className="flex items-center gap-3 shrink-0 font-bold text-emerald-100">
+                            <button onClick={() => setVoirLots(true)} className="hover:underline">Changer</button>
+                            <button onClick={quitterRevue} className="hover:underline">Quitter</button>
+                        </div>
+                    </div>
+                );
+            })()}
             {mode === 'cap' && (
                 <div data-testid="training-cap-strip" className="shrink-0 bg-slate-950 text-white px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
                     <p className="flex items-center gap-1.5 min-w-0 truncate">

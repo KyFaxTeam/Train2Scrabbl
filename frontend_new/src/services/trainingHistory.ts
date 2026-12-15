@@ -1,5 +1,8 @@
 import type { TrainingMode } from './trainingService';
 import { getDB } from './learningStore';
+import { firebaseVerbsService } from './firebaseVerbsService';
+import { pseudoCourant } from './verbTargetsService';
+import { lireJournal, pousserExercice } from './trainingProgressService';
 
 /**
  * Journal des exercices joues dans l'entrainement, sur l'appareil.
@@ -7,7 +10,9 @@ import { getDB } from './learningStore';
  * La repetition espacee (IndexedDB `wordMasteries`) savait deja combien de
  * fois chaque mot avait ete teste, mais rien ne le montrait, et elle ne
  * distingue ni le mode, ni un passage d'une solution revelee, ni les points.
- * Ce journal garde chaque exercice tel qu'il s'est termine.
+ * Ce journal garde chaque exercice tel qu'il s'est termine : sur l'appareil, et
+ * en base sous le pseudo du joueur quand il en a un (il le retrouve alors sur
+ * tous ses appareils).
  */
 export type StatutExercice = 'trouve' | 'rate' | 'passe';
 
@@ -23,6 +28,10 @@ export interface ExerciceJoue {
     top: number;
     /** Verbe ou mot du programme du club dont vient l'exercice. */
     origine?: string;
+    /** Temps passe sur la grille. */
+    secondes?: number;
+    /** Revision d'un lot : son numero. */
+    lot?: number;
     date: number;
 }
 
@@ -39,14 +48,34 @@ export const lireHistorique = (): ExerciceJoue[] => {
     }
 };
 
+const slugCourant = () => {
+    const pseudo = pseudoCourant();
+    return pseudo ? firebaseVerbsService.slugify(pseudo) : '';
+};
+
 export const noterExercice = (e: Omit<ExerciceJoue, 'date'>): void => {
+    // Firebase refuse `undefined` : on retire les champs absents
+    const entree = Object.fromEntries(Object.entries({ ...e, mot: e.mot.toUpperCase(), date: Date.now() })
+        .filter(([, v]) => v !== undefined)) as unknown as ExerciceJoue;
     try {
         const liste = lireHistorique();
-        liste.push({ ...e, mot: e.mot.toUpperCase(), date: Date.now() });
+        liste.push(entree);
         localStorage.setItem(KEY, JSON.stringify(liste.slice(-MAX)));
     } catch {
         /* stockage plein ou interdit : l'exercice reste compte par la repetition espacee */
     }
+    void pousserExercice(slugCourant(), entree);
+};
+
+/**
+ * Le journal du joueur : celui en base sous son pseudo, complete par celui de
+ * l'appareil (les grilles jouees avant la synchronisation, ou sans connexion).
+ */
+const journalComplet = async (): Promise<ExerciceJoue[]> => {
+    const local = lireHistorique();
+    const distant = await lireJournal<ExerciceJoue>(slugCourant());
+    const vus = new Set(distant.map(e => `${e.date}|${e.mot}`));
+    return [...distant, ...local.filter(e => !vus.has(`${e.date}|${e.mot}`))];
 };
 
 /** Un mot travaille, tous exercices confondus. */
@@ -72,7 +101,7 @@ export interface MotRevise {
  */
 export const motsRevises = async (): Promise<MotRevise[]> => {
     const parMot = new Map<string, MotRevise>();
-    for (const e of lireHistorique()) {
+    for (const e of await journalComplet()) {
         const m = parMot.get(e.mot) ?? {
             mot: e.mot, modes: [], essais: 0, trouves: 0, rates: 0, passes: 0,
             dernier: e.statut, derniereDate: 0, meilleurScore: 0, top: 0, origine: e.origine,

@@ -2,7 +2,17 @@ import { getDueForReview } from './learningStore';
 import { EngineWorkerClient } from '../engine/WorkerClient';
 import { verbesCandidats, type VerbSource, type VerbCandidate } from './verbTargetsService';
 import { motsCheresCandidats, type ExpensiveSource } from './expensiveTargetsService';
-import { fichesApprises, lettresPosees, resteAuChevalet } from '../data/programmesClub';
+import { PROGRAMMES, fichesApprises, lettresPosees, resteAuChevalet } from '../data/programmesClub';
+import type { CleRevue } from './trainingProgressService';
+
+/** Reviser un lot : ses mots encore a retrouver, une grille chacun. */
+export interface RevueInput {
+    cle: CleRevue;
+    lot: number;
+    mots: string[];
+    /** Un mot du lot pour lequel aucune grille n'a pu etre construite. */
+    onInjouable?: (mot: string) => void;
+}
 
 /**
  * `verbes` : des conjugaisons des verbes que le club peine a trouver.
@@ -56,6 +66,8 @@ export interface Puzzle {
         generationMs: number;
     };
     origine?: VerbOrigin;
+    /** Revision d'un lot : le mot du lot que la grille fait retrouver. */
+    revue?: { cle: CleRevue; lot: number; mot: string };
 }
 
 interface TargetWord {
@@ -64,7 +76,41 @@ interface TargetWord {
     /** Rallonge : mot deja pose sur la grille. */
     base?: string;
     origine?: VerbOrigin;
+    revue?: { cle: CleRevue; lot: number; mot: string };
 }
+
+/**
+ * Les cibles d'une revision de lot, dans l'ordre donne. Un verbe se revise par
+ * une de ses formes conjuguees de 7 ou 8 lettres ; un verbe qui n'en a aucune
+ * est injouable sur plateau.
+ */
+const ciblesDuLot = async (revue: RevueInput, worker: EngineWorkerClient): Promise<TargetWord[]> => {
+    const raison = `Lot ${revue.lot} · révision`;
+    const marque = (mot: string) => ({ cle: revue.cle, lot: revue.lot, mot });
+    if (revue.cle === 'verbes') {
+        const [f7, f8] = await Promise.all([worker.conjugate(revue.mots, 7), worker.conjugate(revue.mots, 8)]);
+        const cibles: TargetWord[] = [];
+        for (const verbe of revue.mots) {
+            const formes = [...(f7[verbe] || []), ...(f8[verbe] || [])];
+            if (formes.length === 0) { revue.onInjouable?.(verbe); continue; }
+            const word = formes[Math.floor(Math.random() * formes.length)];
+            const lettres = [...word];
+            if (word.length === 8) lettres.splice(Math.floor(Math.random() * 8), 1);
+            cibles.push({ word, draw: lettres.sort().join(''), origine: { verbe, source: 'lot', raison }, revue: marque(verbe) });
+        }
+        return cibles;
+    }
+    if (revue.cle === 'cheres') {
+        return revue.mots.map(word => ({
+            word, draw: [...word].sort().join(''), origine: { verbe: word, source: 'cheres-lot', raison }, revue: marque(word),
+        }));
+    }
+    const programme = PROGRAMMES[revue.cle];
+    return revue.mots.map(mot => {
+        const f = programme.fiche(mot);
+        return { word: mot, draw: resteAuChevalet(mot, lettresPosees(f)), base: f?.base, revue: marque(mot) };
+    });
+};
 
 /**
  * Formes conjuguées de 7 ou 8 lettres par verbe retenu.
@@ -189,18 +235,19 @@ export const generateBatch = async (
     size: number = 5,
     onPuzzle?: (puzzle: Puzzle, index: number) => void,
     mode: TrainingMode = 'libre',
-    cap?: CapTrainingInput
+    cap?: CapTrainingInput,
+    revue?: RevueInput
 ): Promise<Puzzle[]> => {
     // Les cibles du joueur se lisent dans Firebase PENDANT que le moteur charge
     // son lexique : les deux attentes se recouvrent au lieu de s'additionner.
-    const candidats = mode === 'verbes' ? verbesCandidats(size)
+    const candidats = revue ? null : mode === 'verbes' ? verbesCandidats(size)
         : mode === 'cap' ? Promise.resolve((cap?.verbes || []).map((v): VerbCandidate => ({
             verbe: v.verbe,
             source: 'cap',
             raison: `Lot ${v.lot} du CAP 125 · une réussite suffit`,
         })))
             : null;
-    const cheresPromise = mode === 'cheres' ? motsCheresCandidats(size) : null;
+    const cheresPromise = !revue && mode === 'cheres' ? motsCheresCandidats(size) : null;
     candidats?.catch(() => { /* l'erreur remonte plus bas, a l'await */ });
     cheresPromise?.catch(() => { /* l'erreur remonte plus bas, a l'await */ });
     const worker = EngineWorkerClient.getInstance();
@@ -210,7 +257,8 @@ export const generateBatch = async (
     // mot tire au hasard pour completer le lot. `AucunVerbeJoue` remonte a la page.
     // En mode cheres, des mots a lettres cheres issus du programme Lettres Cheres.
     // En mode CAP, uniquement ses verbes rates au CAP, dans l'ordre donne.
-    const cibles: TargetWord[] = mode === 'libre'
+    const cibles: TargetWord[] = revue ? await ciblesDuLot(revue, worker)
+        : mode === 'libre'
         ? await choisirMots(size, worker)
         : mode === 'longs' ? choisirLongs(size)
         : mode === 'cheres'
@@ -221,6 +269,7 @@ export const generateBatch = async (
             }))
             : await choisirConjugaisons(size, worker, candidats!, mode === 'cap');
     if (cibles.length === 0) {
+        if (revue) return [];
         throw new Error(mode === 'cap'
             ? "Aucune conjugaison disponible pour ces cartes dans le dictionnaire du jeu. Tes cartes sont conservées : consulte-les et signale ce problème à l’organisateur."
             : mode === 'cheres'
@@ -237,6 +286,7 @@ export const generateBatch = async (
             const { result, timeMs } = await worker.generateNaturalFlow(cible.word, cible.draw.split(''), 8, cible.base);
             if (!result) {
                 echecs.push(cible.word);
+                if (cible.revue) revue?.onInjouable?.(cible.revue.mot);
                 continue;
             }
 
@@ -268,6 +318,7 @@ export const generateBatch = async (
                     generationMs: Math.round(timeMs),
                 },
                 origine: cible.origine,
+                revue: cible.revue,
             };
 
             onPuzzle?.(puzzle, puzzles.length);
@@ -275,12 +326,14 @@ export const generateBatch = async (
         } catch (err) {
             console.error('Generation impossible pour', cible.word, err);
             echecs.push(cible.word);
+            if (cible.revue) revue?.onInjouable?.(cible.revue.mot);
         }
     }
 
     // Un lot vide n'est pas une reussite : c'est ce silence qui laissait la page
     // sur "Chargement..." indefiniment, sans erreur ni recours.
     if (puzzles.length === 0) {
+        if (revue) return [];
         throw new Error(
             `Aucun exercice n a pu etre construit (${echecs.length} tentative(s) : ${echecs.slice(0, 3).join(', ')}).`
         );
