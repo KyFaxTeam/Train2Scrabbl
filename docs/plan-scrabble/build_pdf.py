@@ -14,6 +14,9 @@ CHROME = r'C:\Program Files\Google\Chrome\Application\chrome.exe'
 SITE = 'https://wwl-faizers.web.app'
 SORTIE = os.path.join(ICI, 'Mon-plan-Scrabble.pdf')
 DEBUT = datetime.date(2026, 12, 14)
+# Premier lot a apprendre dans chaque categorie, lu sur le profil ELONM le 15-12-2026 :
+# 3 lots de cheres valides, 45 lots de verbes (le 46 entame), rien encore en 7 et en 8 et +.
+DEPART = dict(cheres=4, verbes=46, sept=1, longs=1)
 
 PTS = dict(A=1, B=3, C=3, D=2, E=1, F=4, G=2, H=4, I=1, J=8, K=10, L=1, M=2, N=1, O=1, P=3, Q=8, R=1, S=1, T=1, U=1, V=4,
            W=10, X=10, Y=10, Z=10)
@@ -74,15 +77,16 @@ def semaine(s):
     lundi = DEBUT + datetime.timedelta(days=7 * s)
     dimanche = lundi + datetime.timedelta(days=6)
     h = (f'<section class="semaine"><h3>Semaine {s + 1}<span>{lundi.day} {MOIS[lundi.month]} au {dimanche.day} {MOIS[dimanche.month]}</span></h3>'
-         '<table><thead><tr><th class="j">Jour</th><th class="q">Lot</th><th class="c1">Chères</th><th class="c2">Verbes</th><th class="c3">7 lettres</th>'
+         '<table><thead><tr><th class="j">Jour</th><th class="q">Étape</th><th class="c1">Chères</th><th class="c2">Verbes</th><th class="c3">7 lettres</th>'
          '<th class="c4">8 et +</th><th>Plateau</th><th>Partie</th></tr></thead><tbody>')
     for j in range(7):
         d = lundi + datetime.timedelta(days=j)
         if j < 6:
-            lot = s * 3 + j // 2 + 1
-            q = f'{lot} <em>{"apprendre" if j % 2 == 0 else "valider"}</em>'
+            k = s * 3 + j // 2
+            q = f'<em>{"apprendre" if j % 2 == 0 else "valider"}</em>'
             h += f'<tr class="{"fin" if j % 2 else ""}"><th class="j">{JOURS[j]} {d.day}</th><td class="q">{q}</td>'
-            h += ''.join(f'<td>{case()}</td>' for _ in range(6)) + '</tr>'
+            h += ''.join(f'<td><small class="n">{DEPART[c] + k}</small>{case()}</td>' for c in ('cheres', 'verbes', 'sept', 'longs'))
+            h += ''.join(f'<td>{case()}</td>' for _ in range(2)) + '</tr>'
         else:
             h += f'<tr class="dim"><th class="j">dim {d.day}</th><td class="q" colspan="5">Bêtes Noires de la semaine, c’est tout {case()}</td><td></td><td>{case()}</td></tr>'
     return h + '</tbody></table><p class="win">Ma little win de la semaine :<span></span></p></section>'
@@ -135,6 +139,8 @@ figcaption, .note { font-size: 8.8pt; line-height: 1.4; color: #5a5e53; margin-t
 .semaine td { text-align: center; padding: 0; height: 7.6mm; } .semaine tbody th { height: 7.6mm; padding: 0 }
 .semaine tr.fin > * { border-bottom: .25mm solid #cfc8b5 } .semaine tr.dim > * { background: #f4efe2 }
 .c1 { color: #6b21a8 } .c2 { color: #047857 } .c3 { color: #1d4ed8 } .c4 { color: #0f5c57 }
+.semaine .n { font-size: 6.6pt; font-weight: 700; margin-right: .6mm; vertical-align: middle }
+.etat { width: 100%; border-collapse: collapse; font-size: 9.6pt; margin-bottom: 3mm } .etat td { padding: 1.8mm 0; border-bottom: .25mm solid #ddd6c4; vertical-align: top } .etat td + td { text-align: right; white-space: nowrap; padding-left: 2mm; font-weight: 700 }
 .case { display: inline-block; width: 4.6mm; height: 4.6mm; border: .35mm solid #4b5045; border-radius: .7mm; vertical-align: middle; text-decoration: none; background: #fff } .dim .q .case { margin-left: 2mm }
 .win { margin: 2mm 0 0; font-size: 8.8pt; font-weight: 600; display: flex; align-items: flex-end; gap: 2mm; white-space: nowrap } .win span { flex: 1; border-bottom: .25mm dotted #5a5e53 }
 '''
@@ -223,6 +229,18 @@ P.append(f'''<div class="page"><h2>PLACE devient REMPLACEMENT</h2>
 <p>C’est la partie que j’ai fait ajouter au site : 50 lots de 30, et le plateau qui va avec.</p>
 <ul class="liens"><li>Apprendre : {lien("/scrabbles/8", "les scrabbles de 8 lettres et +")}</li><li>Jouer : {lien("/training?mode=longs", "les 8 et + sur plateau")}</li></ul></div>''')
 
+# --- etat au depart
+P.append('''<div class="page"><h2>Où j’en suis, le 15 décembre</h2>
+<p>Lu sur mon pseudo <strong>ELONM</strong>, programme par programme :</p>
+<table class="etat">
+<tr><td><strong>Verbes</strong><br>validés du 25 sept. au 20 nov., lot 46 entamé (4 sur 30)</td><td>45 lots<br>1 350 verbes</td></tr>
+<tr><td><strong>Lettres chères</strong><br>lot 1 le 28 nov., lots 2 et 3 le 14 déc.</td><td>3 lots<br>90 mots</td></tr>
+<tr><td><strong>Scrabbles de 7 lettres</strong><br>lot 1 entamé aujourd’hui</td><td>0 lot</td></tr>
+<tr><td><strong>Scrabbles de 8 et +</strong><br>pas encore commencé</td><td>0 lot</td></tr>
+</table>
+<div class="cadre"><p><strong>226 verbes</strong> dans mon carnet de Bêtes Noires : les ratés de mes 45 lots. C’est le chantier de mes dimanches.</p></div>
+<p>Donc je ne repars pas de zéro partout. Le plan reprend chaque catégorie <strong>là où j’en suis</strong> : les chères au lot 4, les verbes au lot 46, les deux parcours de scrabbles au lot 1.</p></div>''')
+
 # --- programme
 P.append(f'''<div class="page"><div class="bandeau reel"><h2>Le parcours est clair</h2><p>Du 14 décembre 2026 au 14 mars 2027</p></div>
 <p>Pour les trois mois qui viennent, chaque jour, j’apprends dans les quatre catégories et je m’entraîne dans les quatre.</p>
@@ -234,10 +252,15 @@ P.append('''<div class="page"><h2>Pour que ça reste vivable</h2>
 <div class="cadre"><p><strong>Le dimanche, léger.</strong> Pas de nouveau lot. Juste mes Bêtes Noires (les mots ratés, que le site garde pour moi) et ma partie.</p></div>
 <div class="cadre"><p><strong>Un jour sans.</strong> Une seule catégorie, dix minutes, et je coche. Je ne saute jamais deux jours de suite.</p></div>
 <div class="cadre"><p><strong>En retard ?</strong> Je reprends au lot où j’en suis. Je ne rattrape pas, je continue.</p></div>
-<p>Au bout de trois mois : 39 lots dans chaque catégorie, donc <strong>1 170 mots à lettres chères</strong>, <strong>1 170 verbes</strong> et toutes leurs conjugaisons, et <strong>2 340 tirages</strong> qui finissent en scrabble.</p></div>''')
+<p>Au bout de trois mois, 39 lots de plus dans chaque catégorie :</p>
+<table class="etat">
+<tr><td>Chères, lot 42 : palier 1 bouclé</td><td>1 260 mots</td></tr>
+<tr><td>Verbes, lot 84, et leurs conjugaisons</td><td>2 520 verbes</td></tr>
+<tr><td>7 lettres et 8 et +, lot 39 chacun</td><td>2 340 tirages</td></tr>
+</table></div>''')
 
 for s in range(0, 13, 2):
-    bloc = semaine(s) + (semaine(s + 1) if s + 1 < 13 else '''<div><h2>Et après ?</h2><p>Le lot 40, le dernier du premier palier, m’attend dans les lettres chères et les deux parcours de scrabbles.</p><p>Et normalement, d’ici là, la rage est calmée.</p></div>''')
+    bloc = semaine(s) + (semaine(s + 1) if s + 1 < 13 else '''<div><h2>Et après ?</h2><p>Les lettres chères passent au palier Élite. Les verbes visent le lot 125, la fin de leur premier palier. Le lot 40 m’attend dans les deux parcours de scrabbles.</p><p>Et normalement, d’ici là, la rage est calmée.</p></div>''')
     P.append(f'<div class="page planning">{bloc}</div>')
 
 
