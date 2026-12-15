@@ -2,6 +2,7 @@ import { Board } from '../models/Board';
 import type { Lexicon } from '../models/Lexicon';
 import { Direction } from '../models/Types';
 import { ScoreCalculator } from './ScoreCalculator';
+import { BoardUtils } from '../utils/BoardUtils';
 import { WordValidator } from './WordValidator';
 
 export interface PlacedTile {
@@ -39,6 +40,10 @@ export interface Placement {
     tilesUsed: number;
 }
 
+export interface ScoredPlacement extends Placement {
+    word: string;
+}
+
 /**
  * Arbitre du coup joue par l'utilisateur.
  *
@@ -72,6 +77,28 @@ export class MoveChecker {
     }
 
     check(placed: PlacedTile[]): MoveVerdict {
+        return this.evaluate(placed, true);
+    }
+
+    /**
+     * Les points du coup en cours de pose, SANS consulter le lexique : le
+     * joueur voit ce que vaudrait son coup, pas s'il est valide (ce serait
+     * lui souffler la reponse). Alignement, contiguite et raccordement restent
+     * exiges : sans eux, il n'y a pas de mot a compter.
+     */
+    preview(placed: PlacedTile[]): MoveVerdict {
+        return this.evaluate(placed, false);
+    }
+
+    /**
+     * L'apercu se calcule dans la page, sans le worker : il ne lit pas le
+     * lexique, et le worker peut etre occupe a construire les grilles suivantes.
+     */
+    static preview(initialTiles: PlacedTile[], placed: PlacedTile[]): MoveVerdict {
+        return new MoveChecker(null as unknown as Lexicon, initialTiles).preview(placed);
+    }
+
+    private evaluate(placed: PlacedTile[], lexical: boolean): MoveVerdict {
         const refuse = (reason: string): MoveVerdict => ({ legal: false, reason, tilesUsed: placed.length });
 
         if (placed.length === 0) {
@@ -102,7 +129,7 @@ export class MoveChecker {
         let best: MoveVerdict | null = null;
 
         for (const direction of directions) {
-            const verdict = this.checkInDirection(placed, direction);
+            const verdict = this.checkInDirection(placed, direction, lexical);
             if (verdict.legal) {
                 if (!best || (verdict.score ?? 0) > (best.score ?? 0)) best = verdict;
             } else if (verdict.reason) {
@@ -113,7 +140,7 @@ export class MoveChecker {
         return best ?? refuse(lastRefusal);
     }
 
-    private checkInDirection(placed: PlacedTile[], direction: 'H' | 'V'): MoveVerdict {
+    private checkInDirection(placed: PlacedTile[], direction: 'H' | 'V', lexical = true): MoveVerdict {
         const refuse = (reason: string): MoveVerdict => ({ legal: false, reason, tilesUsed: placed.length });
         const vertical = direction === 'V';
 
@@ -158,6 +185,10 @@ export class MoveChecker {
         const row = vertical ? start : fixed;
         const col = vertical ? fixed : start;
         const dirEnum = vertical ? Direction.VERTICAL : Direction.HORIZONTAL;
+
+        if (!lexical) {
+            return { legal: true, word, row, col, direction, score: this.scoreOf(word, row, col, dirEnum), tilesUsed: placed.length };
+        }
 
         const validator = new WordValidator(this.lexicon, this.board);
         const check = validator.validatePlacementComplete({ word, row, col, direction: dirEnum, score: 0 }, true);
@@ -239,14 +270,210 @@ export class MoveChecker {
         return found.sort((a, b) => b.score - a.score);
     }
 
+    /** Best placement using the entire rack, including plays through board letters. */
+    findBestFullRackMove(rack: string[]): ScoredPlacement | null {
+        const signatures = new Map<number, Set<string>>();
+        const size = this.board.size;
+        const empty = this.board.isEmpty();
+        const sortedRack = [...rack].sort();
+
+        // Each possible span contributes the rack plus the letters it goes through.
+        for (const vertical of [false, true]) {
+            for (let line = 0; line < size; line++) {
+                const cells = vertical ? this.board.grid.map(row => row[line]) : this.board.grid[line];
+                for (let start = 0; start < size; start++) {
+                    if (start > 0 && cells[start - 1] !== null) continue;
+                    const fixed: string[] = [];
+                    let placed = 0;
+                    let connected = false;
+                    for (let end = start; end < size; end++) {
+                        const letter = cells[end];
+                        if (letter) {
+                            fixed.push(letter);
+                            connected = true;
+                        } else {
+                            if (++placed > rack.length) break;
+                            connected ||= empty || this.board.isAdjacentToLetter(vertical ? end : line, vertical ? line : end);
+                        }
+                        if (placed !== rack.length || !connected || cells[end + 1]) continue;
+                        const length = end - start + 1;
+                        const keys = signatures.get(length) ?? new Set<string>();
+                        keys.add([...sortedRack, ...fixed].sort().join(''));
+                        signatures.set(length, keys);
+                    }
+                }
+            }
+        }
+
+        let best: ScoredPlacement | null = null;
+        for (const [length, keys] of signatures) {
+            words: for (const word of this.lexicon.wordsByLength(length, length)) {
+                let previous = '';
+                let index = -1;
+                for (const letter of sortedRack) {
+                    index = word.indexOf(letter, letter === previous ? index + 1 : 0);
+                    if (index < 0) continue words;
+                    previous = letter;
+                }
+                if (!keys.has([...word].sort().join(''))) continue;
+                const move = this.findPlacements(word, rack).find(p => p.tilesUsed === rack.length);
+                if (move && (!best || move.score > best.score)) best = { ...move, word };
+            }
+        }
+        return best;
+    }
+
     /**
-     * ScoreCalculator marque les cases bonus comme consommees au fil du calcul :
-     * deux appels d'affilee sur le meme plateau sous-evalueraient le second. On
-     * lui donne donc un plateau neuf a chaque fois.
+     * Le vrai top de la grille : le meilleur coup jouable avec ce chevalet, de
+     * un a sept jetons, a travers les lettres du plateau, en appui ou en
+     * parallele. `findBestFullRackMove` ne cherche que les scrabbles ; le mode
+     * Lettres cheres a besoin du meilleur coup tout court, sinon il annonce
+     * comme « top » un coup que le plateau permet de battre.
+     *
+     * Methode : on enumere les places (segments bornes par des cases vides,
+     * relies au plateau, de 1 a 7 cases libres), on demande au lexique les mots
+     * que le chevalet peut former avec au plus autant de lettres du plateau, puis
+     * chaque mot est confronte aux places de sa longueur - lettres fixes, jetons
+     * restants et mots croises (precalcules par case) compris.
      */
+    findBestMove(rack: string[]): ScoredPlacement | null {
+        const size = this.board.size;
+        const grid = this.board.grid;
+        const empty = this.board.isEmpty();
+        const ALL = (1 << 26) - 1;
+        const code = (ch: string) => ch.charCodeAt(0) - 65;
+
+        const rackCounts = new Array<number>(26).fill(0);
+        for (const ch of rack) rackCounts[code(ch.toUpperCase())]++;
+
+        // Lettres admises sur une case vide par le mot croise (perpendiculaire)
+        const crossCache = new Map<number, number>();
+        const crossMask = (r: number, c: number, vertical: boolean): number => {
+            const key = (r * size + c) * 2 + (vertical ? 1 : 0);
+            const cached = crossCache.get(key);
+            if (cached !== undefined) return cached;
+            // Le mot croise court dans l'autre sens que le coup
+            const cross = vertical ? Direction.HORIZONTAL : Direction.VERTICAL;
+            const prefix = BoardUtils.getPrefix(this.board, r, c, cross);
+            const suffix = BoardUtils.getSuffix(this.board, r, c, cross);
+            let mask = ALL;
+            if (prefix || suffix) {
+                mask = 0;
+                for (let i = 0; i < 26; i++) {
+                    if (this.lexicon.has(prefix + String.fromCharCode(65 + i) + suffix)) mask |= 1 << i;
+                }
+            }
+            crossCache.set(key, mask);
+            return mask;
+        };
+
+        // Valeurs et cases primees, lues une fois : le score se calcule ensuite
+        // en ligne, sans recreer de ScoreCalculator a chaque coup essaye.
+        const VALUES = ScoreCalculator.LETTER_VALUES;
+        const value = new Array<number>(26);
+        for (let i = 0; i < 26; i++) value[i] = VALUES[String.fromCharCode(65 + i)] || 0;
+        const crossSum = (r: number, c: number, vertical: boolean): number => {
+            const cross = vertical ? Direction.HORIZONTAL : Direction.VERTICAL;
+            const around = BoardUtils.getPrefix(this.board, r, c, cross) + BoardUtils.getSuffix(this.board, r, c, cross);
+            if (!around) return -1;
+            let sum = 0;
+            for (const ch of around) sum += VALUES[ch] || 0;
+            return sum;
+        };
+
+        const letterMult: number[] = [];
+        const wordMult: number[] = [];
+        for (let r = 0; r < size; r++) {
+            for (let c = 0; c < size; c++) {
+                const m = this.board.getSquareMultipliers(r, c);
+                letterMult.push(m.letterMultiplier);
+                wordMult.push(m.wordMultiplier);
+            }
+        }
+
+        const left = Int8Array.from(rackCounts);
+        const ranges: Int32Array[] = Array.from({ length: size + 1 }, () => new Int32Array(2));
+        let best: ScoredPlacement | null = null;
+
+        // Parcours en profondeur depuis chaque debut de ligne possible : a chaque
+        // case, la lettre fixe du plateau, ou chaque jeton du chevalet admis par
+        // le mot croise ; la plage de prefixes du lexique coupe les branches
+        // mortes. Le score se calcule en chemin.
+        for (const vertical of [false, true]) {
+            for (let line = 0; line < size; line++) {
+                const cellOf = (i: number) => (vertical ? grid[i][line] : grid[line][i]);
+                const rowOf = (i: number) => (vertical ? i : line);
+                const colOf = (i: number) => (vertical ? line : i);
+
+                const explore = (
+                    start: number, pos: number, placed: number, connected: boolean,
+                    main: number, factor: number, crossTotal: number
+                ): void => {
+                    const depth = pos - start;
+                    const range = ranges[depth];
+                    // Fin de mot possible ici ?
+                    if (placed > 0 && depth >= 2 && connected && (pos === size || cellOf(pos) === null)
+                        && this.lexicon.isWordRange(range, depth)) {
+                        const score = main * factor + crossTotal + (placed === 7 ? ScoreCalculator.BINGO_BONUS : 0);
+                        if (!best || score > best.score) {
+                            best = {
+                                word: this.lexicon.wordAt(range[0]),
+                                row: vertical ? start : line,
+                                col: vertical ? line : start,
+                                direction: vertical ? 'V' : 'H',
+                                score,
+                                tilesUsed: placed,
+                            };
+                        }
+                    }
+                    if (pos === size) return;
+
+                    const next = ranges[depth + 1];
+                    const letter = cellOf(pos);
+                    if (letter !== null) {
+                        next[0] = range[0]; next[1] = range[1];
+                        const ch = letter.charCodeAt(0);
+                        if (this.lexicon.narrow(next, depth, ch)) {
+                            explore(start, pos + 1, placed, true, main + value[ch - 65], factor, crossTotal);
+                        }
+                        return;
+                    }
+                    if (placed === rack.length) return;
+                    const r = rowOf(pos);
+                    const c = colOf(pos);
+                    const mask = crossMask(r, c, vertical);
+                    if (mask === 0) return;
+                    const cell = r * size + c;
+                    const cross = mask === ALL ? -1 : crossSum(r, c, vertical);
+                    const touches = connected || this.board.isAdjacentToLetter(r, c)
+                        || (empty && r === this.board.center && c === this.board.center);
+                    for (let idx = 0; idx < 26; idx++) {
+                        if (left[idx] === 0 || ((mask >> idx) & 1) === 0) continue;
+                        next[0] = range[0]; next[1] = range[1];
+                        if (!this.lexicon.narrow(next, depth, idx + 65)) continue;
+                        const tile = value[idx] * letterMult[cell];
+                        left[idx]--;
+                        explore(
+                            start, pos + 1, placed + 1, touches,
+                            main + tile, factor * wordMult[cell],
+                            crossTotal + (cross >= 0 ? (cross + tile) * wordMult[cell] : 0)
+                        );
+                        left[idx]++;
+                    }
+                };
+
+                for (let start = 0; start < size; start++) {
+                    if (start > 0 && cellOf(start - 1) !== null) continue;
+                    ranges[0][0] = 0;
+                    ranges[0][1] = this.lexicon.count;
+                    explore(start, start, 0, false, 0, 1, 0);
+                }
+            }
+        }
+        return best;
+    }
+
     private scoreOf(word: string, row: number, col: number, direction: Direction): number {
-        const board = new Board();
-        board.grid = this.board.grid.map(line => [...line]);
-        return new ScoreCalculator(board).calculateMoveScore({ word, row, col, direction, score: 0 });
+        return new ScoreCalculator(this.board).calculateMoveScore({ word, row, col, direction, score: 0 });
     }
 }

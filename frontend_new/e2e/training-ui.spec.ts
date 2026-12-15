@@ -29,7 +29,7 @@ test.describe('UI renders correctly', () => {
     test('desktop sidebar is visible on wide viewport', async ({ page, isMobile }) => {
         test.skip(isMobile, 'Desktop only');
         await page.goto('/');
-        await expect(page.locator('text=The Codex')).toBeVisible({ timeout: 5000 });
+        await expect(page.locator('text=The Arena')).toBeVisible({ timeout: 5000 });
         await expect(page.locator('text=The Arena')).toBeVisible();
         await expect(page.locator('text=Training')).toBeVisible();
     });
@@ -39,8 +39,8 @@ test.describe('UI renders correctly', () => {
         await page.goto('/');
         await page.waitForTimeout(1000);
         // Sidebar spans should be hidden on mobile
-        const codexSpan = page.locator('span.whitespace-nowrap:has-text("The Codex")');
-        await expect(codexSpan).toBeHidden();
+        const arenaSpan = page.locator('span.whitespace-nowrap:has-text("The Arena")');
+        await expect(arenaSpan).toBeHidden();
     });
 
     test('navigate to training from home', async ({ page, isMobile }) => {

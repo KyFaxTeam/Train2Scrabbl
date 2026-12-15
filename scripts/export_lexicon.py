@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Exporte le lexique ODS8 sous forme front-codee, pour remplacer gaddag.bin.
+Exporte le lexique du jeu sous forme front-codee, a partir de l'ODS8 et des ajouts locaux.
 
 Pourquoi ce fichier existe : le moteur transportait un GADDAG de 5,74 Mo
 (3,23 Mo transferes, ~18 s de premiere visite) alors qu'en dehors de
@@ -37,6 +37,7 @@ import gzip
 import io
 
 ODS_PATH = "data/ods8.txt"
+ADDITIONS_PATH = "data/lexicon_additions.txt"
 OUT_PATH = "frontend_new/public/data/lexicon.txt"
 MAX_PREFIX = 40
 MAGIC = "T2S-LEX1"
@@ -51,11 +52,12 @@ def main():
     args = ap.parse_args()
 
     words = set()
-    with io.open(args.ods, encoding="utf-8") as fh:
-        for line in fh:
-            word = line.strip().upper()
-            if word.isalpha() and word.isascii() and len(word) <= args.max_len:
-                words.add(word)
+    for path in (args.ods, ADDITIONS_PATH):
+        with io.open(path, encoding="utf-8") as fh:
+            for line in fh:
+                word = line.strip().upper()
+                if word.isalpha() and word.isascii() and len(word) <= args.max_len:
+                    words.add(word)
 
     ordered = sorted(words)
 

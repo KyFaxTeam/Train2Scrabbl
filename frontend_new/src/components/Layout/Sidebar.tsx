@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { BookOpen, Swords, BarChart2, ChevronLeft, ChevronRight, Compass, Flame } from 'lucide-react';
+import { Swords, BarChart2, ChevronLeft, ChevronRight, Compass, Flame, Diamond, Sparkles } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useAppStore } from '../../store/useAppStore';
 import { clsx } from 'clsx';
@@ -10,10 +10,11 @@ export const Sidebar: React.FC = () => {
     const { isSidebarOpen, toggleSidebar } = useAppStore();
 
     const navItems = [
-        { path: '/codex', icon: BookOpen, label: 'The Codex' },
         { path: '/arena', icon: Compass, label: 'The Arena' },
         { path: '/training', icon: Swords, label: 'Training' },
         { path: '/verbs', icon: Flame, label: 'Verbes Club' },
+        { path: '/cheres', icon: Diamond, label: 'Lettres Chères' },
+        { path: '/scrabbles', icon: Sparkles, label: 'Scrabbles' },
         { path: '/stats', icon: BarChart2, label: 'Stats' },
     ];
 
@@ -42,7 +43,7 @@ export const Sidebar: React.FC = () => {
             {/* Navigation */}
             <div className="flex-1 py-6 px-3 space-y-2">
                 {navItems.map((item) => {
-                    const isActive = location.pathname === item.path;
+                    const isActive = location.pathname === item.path || (item.path === '/scrabbles' && location.pathname.startsWith('/scrabbles/'));
                     const Icon = item.icon;
 
                     return (

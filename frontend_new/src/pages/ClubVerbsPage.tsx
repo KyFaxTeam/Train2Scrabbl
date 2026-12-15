@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import {
@@ -28,6 +28,8 @@ import {
   Trash2,
   Bookmark,
   BookmarkCheck,
+  Dumbbell,
+  ChevronRight,
 } from 'lucide-react';
 import {
   MASTER_VERBS_DB,
@@ -51,24 +53,36 @@ import {
 } from '../services/firebaseVerbsService';
 import { addXP as addXPToDb, updateStreak } from '../services/learningStore';
 import { WeeklyClubPanel } from '../components/Verbs/WeeklyClubPanel';
+import { JaugeClub, useHautDePage } from '../components/Club/JaugeClub';
+import { CodexVerbes } from '../components/Codex/CodexDense';
 import { VerbInfo, VerbLegend } from '../components/Verbs/VerbInfo';
 import { VerbGuidePanel } from '../components/Verbs/VerbGuidePanel';
+import { VerbRack } from '../components/Verbs/VerbRack';
+import { VerbAnswerInput } from '../components/Verbs/VerbAnswerInput';
 import { VERB_DEFINITIONS } from '../data/verbDefinitions';
+import { isCapTrainingVerb } from '../data/capTrainingVerbs';
 import { playCeremony } from '../utils/ceremonySound';
-import { challengeService, CHALLENGE_START_MS, CHALLENGE_LOTS } from '../services/challengeService';
+import { feedbackSoundEnabled, registerSoundContext } from '../utils/verbFeedbackSound';
+import { challengeService, CHALLENGE_START_MS, CHALLENGE_END_MS, CHALLENGE_LEARNING_END_MS, CHALLENGE_LOTS, getMilestones, getQuota, formatFcfa } from '../services/challengeService';
 import { ChallengeBoard, ChallengeStatusCard, ChallengeJoinBanner, ChallengeJoinModal } from '../components/Challenge/challengeUi';
-import { useChallenge, useReached } from '../components/Challenge/useChallenge';
+import { useChallenge, useReached, useServerNow } from '../components/Challenge/useChallenge';
 import { markPosterSeen } from '../components/Challenge/challengeFlags';
+import { ChallengePreviewTools } from '../components/Challenge/ChallengePreviewTools';
+import { Cap125Training, TrainingCoach } from '../components/Challenge/Cap125Training';
+import { TrainingBubble } from '../components/Challenge/TrainingBubble';
+import { summarizeTraining } from '../services/challengeService';
 
-type TabMode = 'training' | 'team' | 'blacklisted' | 'codex' | 'guide';
+type TabMode = 'training' | 'team' | 'blacklisted' | 'codex' | 'guide' | 'cap-training';
 type ScreenMode = 'selector' | 'preview' | 'quiz' | 'validation' | 'summary';
 
 // Synthétiseur audio Web Audio API pour les chimes de réussite (zéro fichier externe)
 function playChime(type: 'correct' | 'wrong' | 'victory' | 'unlock' | 'fanfare') {
   try {
+    if (!feedbackSoundEnabled()) return;
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
+    registerSoundContext(ctx);
     if (type === 'unlock' || type === 'fanfare') {
       playCeremony(ctx, type);
       return;
@@ -107,6 +121,7 @@ function playChime(type: 'correct' | 'wrong' | 'victory' | 'unlock' | 'fanfare')
         o.stop(now + idx * 0.1 + 0.3);
       });
     }
+    setTimeout(() => void ctx.close().catch(() => undefined), 1000);
   } catch {
     // Audio non critique
   }
@@ -120,6 +135,7 @@ const CERT_PASS_SCORE = 30;
 const CERT_PASS_PCT = 100;
 /** Plancher qui ouvre le Tie-Break de sauvetage : 28/30 minimum (scores 28 et 29). */
 const TIE_BREAK_MIN_SCORE = 28;
+const VERB_DRAW_SECONDS = 18;
 
 const HAS_ELITE_TIER = ELITE_TIER_BATCHES > 0 && ELITE_TIER_VERBS > 0;
 const MASTER_WORD_SET = new Set(
@@ -424,6 +440,7 @@ const PantheonCelebration: React.FC<{
 export const ClubVerbsPage: React.FC = () => {
   // Navigation
   const [activeTab, setActiveTab] = useState<TabMode>('training');
+  const racine = useHautDePage(activeTab);
   const [screenMode, setScreenMode] = useState<ScreenMode>('selector');
 
   // Identité joueur
@@ -465,13 +482,14 @@ export const ClubVerbsPage: React.FC = () => {
   const [sessionWords, setSessionWords] = useState<string[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [userInput, setUserInput] = useState('');
-  const [timeLeft, setTimeLeft] = useState(20);
+  const [timeLeft, setTimeLeft] = useState(VERB_DRAW_SECONDS);
   const [isPaused, setIsPaused] = useState(false);
+  /** Set when the page loses focus (WhatsApp, another tab): the clock and auto-advance stop until the player resumes. */
+  const [awayPaused, setAwayPaused] = useState(false);
   const [showSolution, setShowSolution] = useState(false);
   const [sessionErrors, setSessionErrors] = useState<string[]>([]);
   const [validationScore, setValidationScore] = useState(0);
   const [foundSolutions, setFoundSolutions] = useState<string[]>([]);
-  const [inputFeedback, setInputFeedback] = useState<string | null>(null);
 
   // Codex Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -485,12 +503,39 @@ export const ClubVerbsPage: React.FC = () => {
   // Challenge 125 : un inscrit joue sur son parcours de challenge (repart du lot 1) ; son compte habituel reste intact.
   const challenge = useChallenge();
   const challengeStarted = useReached(CHALLENGE_START_MS);
+  const challengeNow = useServerNow(1000);
+  const challengeClosed = challengeNow >= CHALLENGE_END_MS;
+  const [challengePractice, setChallengePractice] = useState(false);
+  const [challengeActionError, setChallengeActionError] = useState<string | null>(null);
+  const [challengeActionBusy, setChallengeActionBusy] = useState(false);
   const myChallenge = profile ? challenge.rows.find((r) => r.slug === profile.slug) ?? null : null;
+  /** Training CAP 125 : uniquement les verbes ratés dans les lots du défi. */
+  const myTrainingCards = useMemo(() => (myChallenge ? challenge.training[myChallenge.slug] || {} : {}), [myChallenge, challenge.training]);
+  const myTraining = useMemo(() => summarizeTraining(myTrainingCards), [myTrainingCards]);
+  /** Verbes ratés pendant le lot en cours, pour la bulle « + training ». */
+  const [lotTrainingAdds, setLotTrainingAdds] = useState(0);
+  const drawResolvedRef = useRef(false);
+  /** Le training du CAP se joue sur le plateau existant ; l'onglet garde les cartes et les stats. */
+  const openCapTraining = (onBoard = false) => {
+    if (onBoard) {
+      navigate('/training?mode=cap');
+      return;
+    }
+    setActiveTab('cap-training');
+    setScreenMode('selector');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    if (challengeClosed && activeTab === 'cap-training') {
+      setActiveTab('training');
+    }
+  }, [challengeClosed, activeTab]);
   /**
    * En course : départ donné, inscrit et pas encore arrivé. Avant le départ, un inscrit joue normalement sur son compte ;
    * une fois les 125 lots faits, retour au parcours habituel (et au Panthéon).
    */
-  const inChallenge = challengeStarted && myChallenge !== null && myChallenge.finishedAt === undefined;
+  const inChallenge = challengeStarted && myChallenge !== null && myChallenge.lots < CHALLENGE_LOTS && !challengePractice && challengeNow < CHALLENGE_LEARNING_END_MS;
   /** Mode de la session en cours, figé au lancement : un minuteur ne doit jamais relire l'état React (voir handleNextTurn). */
   const challengeSessionRef = useRef(false);
   const [sessionIsChallenge, setSessionIsChallenge] = useState(false);
@@ -685,6 +730,16 @@ export const ClubVerbsPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.key]);
 
+  // Lien direct vers le training du défi : /verbs?vue=training
+  const trainingLinkHandled = useRef(false);
+  useEffect(() => {
+    if (trainingLinkHandled.current || !myChallenge) return;
+    if (new URLSearchParams(location.search).get('vue') !== 'training') return;
+    trainingLinkHandled.current = true;
+    setActiveTab('cap-training');
+    setScreenMode('selector');
+  }, [location.search, myChallenge]);
+
   const requestChallengeJoin = () => {
     markPosterSeen();
     setJoinError(null);
@@ -715,7 +770,7 @@ export const ClubVerbsPage: React.FC = () => {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       console.warn('Inscription au challenge impossible:', err);
-      setJoinError('Inscription impossible : vérifie ta connexion et réessaie.');
+      setJoinError(err instanceof Error ? err.message : 'Inscription impossible. Réessaie dans un instant.');
     } finally {
       setJoinBusy(false);
     }
@@ -750,26 +805,38 @@ export const ClubVerbsPage: React.FC = () => {
   }, [playerName]);
 
   // Décompte chronomètre en session
+  useEffect(() => { drawResolvedRef.current = false; }, [screenMode, currentIndex, selectedBatch]);
   useEffect(() => {
-    if (screenMode !== 'quiz' || isPaused || showSolution) {
+    if (screenMode !== 'quiz') { setAwayPaused(false); return; }
+    const pause = () => {
+      if (autoAdvanceRef.current) { clearTimeout(autoAdvanceRef.current); autoAdvanceRef.current = null; }
+      if (timerRef.current) clearInterval(timerRef.current);
+      setAwayPaused(true);
+    };
+    const onVisibility = () => { if (document.hidden) pause(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', pause);
+    window.addEventListener('pagehide', pause);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', pause);
+      window.removeEventListener('pagehide', pause);
+    };
+  }, [screenMode]);
+  useEffect(() => {
+    if (screenMode !== 'quiz' || isPaused || awayPaused || showSolution) {
       if (timerRef.current) clearInterval(timerRef.current);
       return;
     }
 
     timerRef.current = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          handleTimeExpired();
-          return 0;
-        }
-        return prev - 1;
-      });
+      setTimeLeft((prev) => Math.max(0, prev - 1));
     }, 1000);
 
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [screenMode, isPaused, showSolution, currentIndex]);
+  }, [screenMode, isPaused, awayPaused, showSolution, currentIndex]);
 
   // Focus sur l'input au changement de mot
   useEffect(() => {
@@ -851,7 +918,7 @@ export const ClubVerbsPage: React.FC = () => {
   /** Partie en cours, rangée sur le parcours du challenge ou sur le compte selon la session. */
   const persistActiveSession = (slug: string, session: PlayerVerbProfile['activeSession'], challengeMode: boolean) => {
     if (challengeMode) {
-      challengeService.saveActiveSession(slug, session ?? null);
+      challengeService.saveActiveSession(slug, session ?? null).catch(() => setChallengeActionError('La sauvegarde de la séance n’a pas abouti. Garde cette page ouverte et réessaie.'));
       return;
     }
     if (session) firebaseVerbsService.saveActiveSession(slug, session);
@@ -859,16 +926,29 @@ export const ClubVerbsPage: React.FC = () => {
     setProfile((prev) => (prev ? { ...prev, activeSession: session ?? null } : null));
   };
 
-  const handleStartValidation = () => {
-    if (isEliteBatch(selectedBatch) && !isPantheonUnlocked) {
+  const handleStartValidation = async (options?: { challenge?: boolean; batchIndex?: number }) => {
+    const challengeMode = options?.challenge ?? inChallenge;
+    const batchIndex = options?.batchIndex ?? selectedBatch;
+    if (challengeActionBusy) return;
+    if (isEliteBatch(batchIndex) && !isPantheonUnlocked) {
       triggerPantheonHint();
       return;
     }
-    if (inChallenge && !isBatchUnlocked(selectedBatch)) return;
-    challengeSessionRef.current = inChallenge;
-    setSessionIsChallenge(inChallenge);
+    if (challengeMode && !isBatchUnlocked(batchIndex)) return;
+    if (challengeMode && profile) {
+      setChallengeActionBusy(true);
+      setChallengeActionError(null);
+      try { await challengeService.reserveValidation(profile.slug, batchIndex + 1); }
+      catch (error) { setChallengeActionError(error instanceof Error ? error.message : 'Impossible de démarrer ce lot.'); return; }
+      finally { setChallengeActionBusy(false); }
+    }
+    setSelectedBatch(batchIndex);
+    setLotTrainingAdds(0);
+    setChallengePractice(!challengeMode);
+    challengeSessionRef.current = challengeMode;
+    setSessionIsChallenge(challengeMode);
     setChallengeSaveFailed(null);
-    const batchWords = getBatchWords(selectedBatch).map((w) => w.word);
+    const batchWords = getBatchWords(batchIndex).map((w) => w.word);
     const shuffled = [...batchWords].sort(() => Math.random() - 0.5);
     setSessionWords(shuffled);
     setCurrentIndex(0);
@@ -879,7 +959,7 @@ export const ClubVerbsPage: React.FC = () => {
     setIsTieBreakSession(false);
     setIsBlacklistSession(false);
     setShowSolution(false);
-    setTimeLeft(20);
+    setTimeLeft(VERB_DRAW_SECONDS);
     setIsPaused(false);
     setUserInput('');
     wordStartTimeRef.current = Date.now();
@@ -890,20 +970,24 @@ export const ClubVerbsPage: React.FC = () => {
     // Sauvegarde initiale de la session
     if (profile) {
       const sessionData = {
-        batchIndex: selectedBatch,
+        batchIndex,
         currentIndex: 0,
         sessionWords: shuffled,
         validationScore: 0,
         sessionErrors: [],
         lastSaved: Date.now(),
       };
-      persistActiveSession(profile.slug, sessionData, inChallenge);
+      persistActiveSession(profile.slug, sessionData, challengeMode);
     }
   };
 
-  const handleResumeSession = () => {
+  const handleResumeSession = async () => {
     if (!progressSession) return;
     const session = progressSession;
+    if (inChallenge && profile) {
+      try { await challengeService.reserveValidation(profile.slug, session.batchIndex + 1); }
+      catch (error) { setChallengeActionError(error instanceof Error ? error.message : 'Impossible de reprendre ce lot.'); return; }
+    }
     if (isEliteBatch(session.batchIndex) && !isPantheonUnlocked) {
       triggerPantheonHint();
       return;
@@ -911,6 +995,7 @@ export const ClubVerbsPage: React.FC = () => {
     challengeSessionRef.current = inChallenge;
     setSessionIsChallenge(inChallenge);
     setChallengeSaveFailed(null);
+    setLotTrainingAdds(0);
     setSelectedBatch(session.batchIndex);
     setSessionWords(session.sessionWords);
     setCurrentIndex(session.currentIndex);
@@ -921,7 +1006,7 @@ export const ClubVerbsPage: React.FC = () => {
     setIsTieBreakSession(false);
     setIsBlacklistSession(false);
     setShowSolution(false);
-    setTimeLeft(20);
+    setTimeLeft(VERB_DRAW_SECONDS);
     setIsPaused(false);
     setUserInput('');
     wordStartTimeRef.current = Date.now();
@@ -956,8 +1041,8 @@ export const ClubVerbsPage: React.FC = () => {
     setScreenMode('quiz');
   };
 
-  const handleStartBlacklistSession = () => {
-    const list = profile?.blacklistedVerbs || [];
+  const handleStartBlacklistSession = (words?: unknown) => {
+    const list: string[] = Array.isArray(words) && words.every((word) => typeof word === 'string') ? words : profile?.blacklistedVerbs || [];
     if (list.length === 0) return;
     challengeSessionRef.current = false;
     setSessionIsChallenge(false);
@@ -974,7 +1059,7 @@ export const ClubVerbsPage: React.FC = () => {
     setIsTieBreakSession(false);
     setIsBlacklistSession(true);
     setShowSolution(false);
-    setTimeLeft(20);
+    setTimeLeft(VERB_DRAW_SECONDS);
     setIsPaused(false);
     setUserInput('');
     wordStartTimeRef.current = Date.now();
@@ -1025,13 +1110,9 @@ export const ClubVerbsPage: React.FC = () => {
 
     if (isMatch) {
       if (foundSolutions.includes(normalizedInput)) {
-        setInputFeedback(`« ${normalizedInput} » déjà trouvé ! Cherchez l'autre verbe.`);
-        setTimeout(() => setInputFeedback(null), 3000);
-        setUserInput('');
         return;
       }
 
-      setInputFeedback(null);
       const updatedFound = [...foundSolutions, normalizedInput];
       setFoundSolutions(updatedFound);
       setUserInput('');
@@ -1059,57 +1140,18 @@ export const ClubVerbsPage: React.FC = () => {
       } else {
         // Solution partielle trouvée avec succès !
         playChime('correct');
-        setTimeLeft((prev) => (isTieBreakSession ? Math.min(9, prev + 2) : Math.min(25, prev + 5)));
+        setTimeLeft((prev) => (isTieBreakSession ? Math.min(9, prev + 2) : Math.min(VERB_DRAW_SECONDS, prev + 5)));
         setTimeout(() => inputRef.current?.focus(), 10);
       }
     } else {
       wrongInputsRef.current += 1;
-      playChime('wrong');
-      setInputFeedback(`« ${normalizedInput} » n'est pas un verbe valide.`);
-      setTimeout(() => setInputFeedback(null), 2500);
-      setUserInput('');
       setTimeout(() => inputRef.current?.focus(), 10);
     }
   };
 
-  /** Comme sur Elimots : une lettre absente du tirage (ou déjà toutes utilisées) ne s'affiche pas. */
-  const keepRackLetters = (value: string) => {
-    const left: Record<string, number> = {};
-    for (const c of currentRack) left[c] = (left[c] || 0) + 1;
-    let kept = '';
-    for (const c of normalizeStr(value)) {
-      if (left[c]) {
-        left[c] -= 1;
-        kept += c;
-      }
-    }
-    return kept;
-  };
-
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = currentRack ? keepRackLetters(e.target.value) : e.target.value.toUpperCase();
-    setUserInput(raw);
-    if (inputFeedback) setInputFeedback(null);
-
-    if (!showSolution && targetWord) {
-      const candidate = normalizeStr(raw.trim());
-      if (
-        allSolutions.some((s) => s.length === candidate.length) &&
-        allSolutions.includes(candidate) &&
-        !foundSolutions.includes(candidate)
-      ) {
-        processWordSubmission(candidate);
-      }
-    }
-  };
-
-  const handleSubmitAnswer = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    processWordSubmission(userInput);
-  };
-
   const handleTimeExpired = () => {
-    if (showSolution) return;
+    if (showSolution || drawResolvedRef.current) return;
+    drawResolvedRef.current = true;
     const elapsedSeconds = Math.max(0.5, (Date.now() - wordStartTimeRef.current) / 1000);
     totalTimeSpentRef.current += elapsedSeconds;
     logDrawResult(foundSolutions, elapsedSeconds);
@@ -1119,8 +1161,15 @@ export const ClubVerbsPage: React.FC = () => {
       setSessionErrors((prev) => [...prev, targetWord]);
     }
 
-    // En certification ou tie-break, compiler automatiquement dans le Carnet des Bêtes Noires
-    if ((isValidationSession || isTieBreakSession) && profile && targetWord) {
+    // Lot du CAP 125 : le verbe raté part dans le training du défi, et seulement là
+    if (challengeSessionRef.current && profile && targetWord) {
+      const lot = selectedBatch + 1;
+      const missed = allSolutions.filter((word) => !foundSolutions.includes(word) && isCapTrainingVerb(word));
+      Promise.all(missed.map((word) => challengeService.recordTrainingMiss(profile.slug, word, lot)))
+        .then(() => setLotTrainingAdds((n) => n + missed.length))
+        .catch(() => setChallengeActionError('Un verbe raté n’a pas pu être ajouté à ton training. Vérifie ta connexion.'));
+    } else if ((isValidationSession || isTieBreakSession) && profile && targetWord) {
+      // En certification ou tie-break, compiler automatiquement dans le Carnet des Bêtes Noires
       firebaseVerbsService.addBlacklistedVerb(profile.slug, targetWord);
       setProfile((prev) => {
         if (!prev) return null;
@@ -1133,6 +1182,7 @@ export const ClubVerbsPage: React.FC = () => {
   };
 
   const displaySolutionAndAdvance = (wasCorrect: boolean) => {
+    drawResolvedRef.current = true;
     setShowSolution(true);
     setIsPaused(false);
     if (timerRef.current) clearInterval(timerRef.current);
@@ -1142,13 +1192,18 @@ export const ClubVerbsPage: React.FC = () => {
     }, wasCorrect ? 4000 : 5000); // 4s si mot trouvé (+1s de plus), 5s si raté
   };
 
+  // Resolve after the timer update, using the answers from the current render.
+  // A state updater may run twice in StrictMode and must have no write effects.
+  useEffect(() => {
+    if (screenMode === 'quiz' && timeLeft === 0 && !isPaused && !awayPaused && !showSolution) handleTimeExpired();
+  });
+
   const handleNextTurn = (lastWasCorrect?: boolean) => {
     if (autoAdvanceRef.current) clearTimeout(autoAdvanceRef.current);
     setShowSolution(false);
     setIsPaused(false);
     setUserInput('');
     setFoundSolutions([]);
-    setInputFeedback(null);
     wordStartTimeRef.current = Date.now();
     wrongInputsRef.current = 0;
 
@@ -1162,7 +1217,7 @@ export const ClubVerbsPage: React.FC = () => {
     if (currentIndex + 1 < sessionWords.length) {
       const nextIdx = currentIndex + 1;
       setCurrentIndex(nextIdx);
-      setTimeLeft(isValidationSession ? 20 : isTieBreakSession ? 9 : 20);
+      setTimeLeft(isTieBreakSession ? 9 : VERB_DRAW_SECONDS);
 
       // Persistance en direct de la session
       if (profile && isValidationSession) {
@@ -1219,6 +1274,7 @@ export const ClubVerbsPage: React.FC = () => {
       if (!saved || !saved.validatedBatches.includes(batchNumber)) throw new Error('transaction non validée');
     } catch (err) {
       console.warn('Enregistrement du lot de challenge impossible:', err);
+      setChallengeActionError(err instanceof Error ? err.message : 'Le lot n’a pas pu être enregistré.');
       setChallengeSaveFailed(batchNumber);
     }
   };
@@ -1375,7 +1431,7 @@ export const ClubVerbsPage: React.FC = () => {
   }, [searchQuery, lengthFilter, codexTier]);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-lexis-slate pb-20">
+    <div ref={racine} className="min-h-screen bg-slate-50 text-lexis-slate pb-20">
       {/* Toast Flottant de Déblocage de Badge */}
       <AnimatePresence>
         {badgeToast && (
@@ -1499,22 +1555,22 @@ export const ClubVerbsPage: React.FC = () => {
         </div>
 
         {/* Barre d'onglets de navigation */}
-        <div className="max-w-6xl mx-auto px-2 sm:px-4 grid grid-cols-5 sm:flex gap-1 sm:gap-2 border-t border-slate-100 pt-1.5 sm:pt-2">
+        <div className={`max-w-6xl mx-auto px-2 xl:px-4 grid ${myChallenge && !challengeClosed ? 'grid-cols-6' : 'grid-cols-5'} xl:flex gap-1 xl:gap-2 border-t border-slate-100 pt-1.5 xl:pt-2`}>
           <button
             onClick={() => {
               setActiveTab('training');
               setScreenMode('selector');
             }}
-            className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 px-1 sm:px-3.5 py-1.5 sm:py-2.5 rounded-xl text-[10px] sm:text-sm font-bold transition-all relative min-w-0 sm:shrink-0 ${
+            className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
               activeTab === 'training'
                 ? 'text-emerald-700 bg-emerald-50'
                 : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
             }`}
           >
             <Compass className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">Entraînement & Lots</span>
-            <span className="sm:hidden">Lots</span>
-            <span className="hidden sm:inline text-xs text-slate-400 font-normal">#{selectedBatch + 1}</span>
+            <span className="hidden xl:inline">Entraînement & Lots</span>
+            <span className="xl:hidden">Lots</span>
+            <span className="hidden xl:inline text-xs text-slate-400 font-normal">#{selectedBatch + 1}</span>
             {activeTab === 'training' && (
               <motion.div
                 layoutId="activeTabUnderline"
@@ -1523,9 +1579,35 @@ export const ClubVerbsPage: React.FC = () => {
             )}
           </button>
 
+          {myChallenge && !challengeClosed && (
+            <button
+              data-testid="cap125-training-tab"
+              onClick={() => openCapTraining()}
+              className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
+                activeTab === 'cap-training'
+                  ? 'text-cyan-800 bg-cyan-50'
+                  : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+              }`}
+            >
+              <span className="relative">
+                <Dumbbell className="w-4 h-4 shrink-0 text-cyan-600" />
+                <TrainingBubble count={myTraining.pending} className="xl:hidden absolute -top-1.5 -right-3" />
+              </span>
+              <span className="hidden xl:inline">Training CAP</span>
+              <span className="xl:hidden">Training</span>
+              <TrainingBubble count={myTraining.pending} className="hidden xl:inline-flex" />
+              {activeTab === 'cap-training' && (
+                <motion.div
+                  layoutId="activeTabUnderline"
+                  className="absolute bottom-0 left-0 right-0 h-0.5 bg-cyan-600 rounded-full"
+                />
+              )}
+            </button>
+          )}
+
           <button
             onClick={() => setActiveTab('team')}
-            className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 px-1 sm:px-3.5 py-1.5 sm:py-2.5 rounded-xl text-[10px] sm:text-sm font-bold transition-all relative min-w-0 sm:shrink-0 ${
+            className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
               activeTab === 'team'
                 ? 'text-emerald-700 bg-emerald-50'
                 : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
@@ -1533,11 +1615,11 @@ export const ClubVerbsPage: React.FC = () => {
           >
             <span className="relative">
               <Users className="w-4 h-4 shrink-0" />
-              <span className="sm:hidden absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white" aria-label="En direct" />
+              <span className="xl:hidden absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white" aria-label="En direct" />
             </span>
-            <span className="hidden sm:inline">Évolution des membres</span>
-            <span className="sm:hidden">Membres</span>
-            <span className="hidden sm:inline bg-emerald-500 text-white text-[9px] px-1.5 py-0.2 rounded-full font-bold">
+            <span className="hidden xl:inline">Évolution des membres</span>
+            <span className="xl:hidden">Membres</span>
+            <span className="hidden xl:inline bg-emerald-500 text-white text-[9px] px-1.5 py-0.2 rounded-full font-bold">
               Live
             </span>
             {activeTab === 'team' && (
@@ -1550,7 +1632,7 @@ export const ClubVerbsPage: React.FC = () => {
 
           <button
             onClick={() => setActiveTab('blacklisted')}
-            className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 px-1 sm:px-3 py-1.5 sm:py-2.5 rounded-xl text-[10px] sm:text-sm font-bold transition-all relative min-w-0 sm:shrink-0 ${
+            className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
               activeTab === 'blacklisted'
                 ? 'text-rose-700 bg-rose-50'
                 : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
@@ -1559,15 +1641,15 @@ export const ClubVerbsPage: React.FC = () => {
             <span className="relative">
               <Target className="w-4 h-4 shrink-0 text-rose-500" />
               {(profile?.blacklistedVerbs?.length || 0) > 0 && (
-                <span className="absolute -top-1 -right-2 sm:hidden px-1 min-w-[14px] h-3.5 bg-rose-600 text-[9px] text-white font-black rounded-full flex items-center justify-center">
+                <span className="absolute -top-1 -right-2 xl:hidden px-1 min-w-[14px] h-3.5 bg-rose-600 text-[9px] text-white font-black rounded-full flex items-center justify-center">
                   {profile?.blacklistedVerbs?.length}
                 </span>
               )}
             </span>
-            <span className="hidden sm:inline">Bêtes Noires</span>
-            <span className="sm:hidden">Bêtes</span>
+            <span className="hidden xl:inline">Bêtes Noires</span>
+            <span className="xl:hidden">Bêtes</span>
             {(profile?.blacklistedVerbs?.length || 0) > 0 && (
-              <span className="hidden sm:inline bg-rose-600 text-white text-[10px] px-1.5 py-0.2 rounded-full font-black">
+              <span className="hidden xl:inline bg-rose-600 text-white text-[10px] px-1.5 py-0.2 rounded-full font-black">
                 {profile?.blacklistedVerbs?.length}
               </span>
             )}
@@ -1581,7 +1663,7 @@ export const ClubVerbsPage: React.FC = () => {
 
           <button
             onClick={() => setActiveTab('codex')}
-            className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 px-1 sm:px-3.5 py-1.5 sm:py-2.5 rounded-xl text-[10px] sm:text-sm font-bold transition-all relative min-w-0 sm:shrink-0 ${
+            className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
               activeTab === 'codex'
                 ? 'text-emerald-700 bg-emerald-50'
                 : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
@@ -1589,7 +1671,7 @@ export const ClubVerbsPage: React.FC = () => {
           >
             <BookOpen className="w-4 h-4 shrink-0" />
             <span>Codex</span>
-            <span className="hidden sm:inline text-xs text-slate-400 font-normal">({MASTER_TIER_VERBS})</span>
+            <span className="hidden xl:inline text-xs text-slate-400 font-normal">({MASTER_TIER_VERBS})</span>
             {activeTab === 'codex' && (
               <motion.div
                 layoutId="activeTabUnderline"
@@ -1600,15 +1682,15 @@ export const ClubVerbsPage: React.FC = () => {
 
           <button
             onClick={() => setActiveTab('guide')}
-            className={`flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 px-1 sm:px-3.5 py-1.5 sm:py-2.5 rounded-xl text-[10px] sm:text-sm font-bold transition-all relative min-w-0 sm:shrink-0 ${
+            className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
               activeTab === 'guide'
                 ? 'text-emerald-700 bg-emerald-50'
                 : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
             }`}
           >
             <GraduationCap className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">Guide des marques</span>
-            <span className="sm:hidden">Guide</span>
+            <span className="hidden xl:inline">Guide des marques</span>
+            <span className="xl:hidden">Guide</span>
             {activeTab === 'guide' && (
               <motion.div
                 layoutId="activeTabUnderline"
@@ -1747,6 +1829,7 @@ export const ClubVerbsPage: React.FC = () => {
         playerName={profile?.displayName || playerName}
         mainLots={profile?.completedBatches || 0}
         alreadyMember={myChallenge !== null}
+        participantCount={challenge.rows.filter((row) => row.prizeEligible).length}
         busy={joinBusy}
         error={joinError}
         onConfirm={handleConfirmJoin}
@@ -1775,6 +1858,19 @@ export const ClubVerbsPage: React.FC = () => {
 
       {/* Contenu Principal */}
       <div className="max-w-5xl mx-auto px-4 py-6">
+        <ChallengePreviewTools
+          slug={profile?.slug || ''}
+          displayName={profile?.displayName || ''}
+          onScenario={() => {
+            challengeSyncedSlug.current = '';
+            setChallengePractice(false);
+            setChallengeActionError(null);
+            setChallengeSaveFailed(null);
+            setActiveTab('training');
+            setScreenMode('selector');
+          }}
+        />
+        {challengeActionError && <div role="alert" className="my-4 flex items-start justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><span>{challengeActionError}</span><button aria-label="Fermer le message" onClick={() => setChallengeActionError(null)} className="shrink-0 font-bold">Fermer</button></div>}
         {/* ============================================================ */}
         {/* ONGLET 1 : ENTRAÎNEMENT & SAS DE VALIDATION                  */}
         {/* ============================================================ */}
@@ -1783,25 +1879,36 @@ export const ClubVerbsPage: React.FC = () => {
             {/* Mode Sélecteur de lot & Aperçu */}
             {screenMode === 'selector' && (
               <div className="space-y-6">
-                {/* Challenge 125 : suivi de l'inscrit, ou invitation tant que personne n'a gagné */}
-                {myChallenge ? (
+                {/* Challenge 125 : progression, primes et inscription (uniquement pendant le challenge actif) */}
+                {!challengeClosed && (myChallenge ? (
                   <ChallengeStatusCard
                     me={myChallenge}
                     rows={challenge.rows}
                     winner={challenge.winner}
                     followerDeadline={challenge.followerDeadline}
                     started={challengeStarted}
+                    onContinue={() => void handleStartValidation({ challenge: true, batchIndex: myChallenge.currentBatch })}
+                    onPractice={() => {
+                      setChallengePractice(true);
+                      setSelectedBatch(Math.min(124, Math.max(0, myChallenge.currentBatch)));
+                      setActiveTab('training');
+                      setScreenMode('selector');
+                    }}
                     onShowBoard={() => {
                       setActiveTab('team');
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
+                    trainingPending={myTraining.pending}
+                    trainingTotal={myTraining.total}
+                    onTraining={openCapTraining}
                   />
                 ) : (
-                  challenge.loaded &&
-                  !challenge.winner && (
+                  challenge.loaded && (
                     <ChallengeJoinBanner count={challenge.rows.length} started={challengeStarted} onJoin={requestChallengeJoin} />
                   )
-                )}
+                ))}
+
+                {myChallenge && challengePractice && !challengeClosed && <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950"><p>Entraînement libre : les validations de cette séance ne comptent pas dans CAP 125.</p><button onClick={() => { challengeSyncedSlug.current = ''; setChallengePractice(false); }} className="font-bold underline">Revenir à CAP 125</button></div>}
 
                 {/* Bannière d'accès direct au Carnet des Bêtes Noires */}
                 {(profile?.blacklistedVerbs?.length || 0) > 0 && (
@@ -1894,7 +2001,7 @@ export const ClubVerbsPage: React.FC = () => {
                       {progressSession && progressSession.batchIndex === selectedBatch && progressSession.currentIndex < 30 ? (
                         <div className="flex flex-col gap-2 w-full sm:w-auto">
                           <button
-                            onClick={handleResumeSession}
+                            onClick={() => void handleResumeSession()}
                             className="w-full sm:w-auto flex items-center justify-center gap-2.5 px-6 sm:px-8 py-3.5 sm:py-4 bg-gradient-to-r from-amber-400 via-amber-300 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-amber-950 rounded-2xl font-black text-sm sm:text-base shadow-xl transition transform hover:-translate-y-0.5 border border-amber-200"
                           >
                             <Play className="w-5 h-5 text-amber-950 fill-amber-950 shrink-0" />
@@ -1912,7 +2019,7 @@ export const ClubVerbsPage: React.FC = () => {
                         </div>
                       ) : (
                         <button
-                          onClick={handleStartValidation}
+                          onClick={() => void handleStartValidation()}
                           className="w-full sm:w-auto flex items-center justify-center gap-2.5 px-6 sm:px-8 py-3.5 sm:py-4 bg-gradient-to-r from-amber-400 via-amber-300 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-amber-950 rounded-2xl font-black text-sm sm:text-base shadow-xl transition transform hover:-translate-y-0.5 border border-amber-200"
                         >
                           <Award className="w-5 h-5 text-amber-950 shrink-0" />
@@ -2193,6 +2300,30 @@ export const ClubVerbsPage: React.FC = () => {
             )}
 
             {/* Mode Quiz (Échauffement ou Certification) */}
+            {screenMode === 'quiz' && awayPaused && (
+              <div data-testid="verb-away-pause" role="dialog" aria-modal="true" aria-labelledby="verb-away-title" className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/85 px-4 backdrop-blur-sm">
+                <div className="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl">
+                  <Pause className="mx-auto h-10 w-10 text-indigo-600" />
+                  <h2 id="verb-away-title" className="mt-3 text-xl font-black text-slate-900">Partie en pause</h2>
+                  <p className="mt-2 text-sm text-slate-600">Tu as quitté la page : le chrono s’est arrêté{showSolution ? '' : ` à ${timeLeft} s`}. Rien n’est compté pendant ton absence.</p>
+                  <button
+                    data-testid="verb-away-resume"
+                    autoFocus
+                    onClick={() => {
+                      setAwayPaused(false);
+                      if (showSolution && !isPaused) {
+                        autoAdvanceRef.current = setTimeout(() => { handleNextTurn(); }, 2500);
+                      } else {
+                        setTimeout(() => inputRef.current?.focus(), 50);
+                      }
+                    }}
+                    className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-5 py-3 text-base font-black text-white transition hover:bg-indigo-700"
+                  >
+                    <Play className="h-5 w-5" /> Reprendre
+                  </button>
+                </div>
+              </div>
+            )}
             {screenMode === 'quiz' && (
               <div className="max-w-2xl mx-auto space-y-6">
                 {/* Barre de progression & Header du tirage */}
@@ -2216,13 +2347,28 @@ export const ClubVerbsPage: React.FC = () => {
                           <BookOpen className="w-3.5 h-3.5" /> Entraînement
                         </span>
                       )}
-                      <span className="text-xs text-slate-400 font-semibold">
+                      <span className="hidden sm:inline text-xs text-slate-400 font-semibold">
                         Verbe de {targetInfo.length} lettres
                       </span>
                     </div>
 
-                    <div className="text-sm font-black text-slate-700">
-                      Tirage {currentIndex + 1} / {sessionWords.length}
+                    <div className="flex items-center gap-2">
+                      {sessionIsChallenge && myChallenge && (
+                        <motion.span
+                          key={lotTrainingAdds}
+                          initial={lotTrainingAdds > 0 ? { scale: 1.35 } : false}
+                          animate={{ scale: 1 }}
+                          data-testid="cap125-quiz-training"
+                          title="Verbes en attente dans ton training CAP 125"
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-black ${lotTrainingAdds > 0 ? 'bg-cyan-600 text-white' : 'bg-cyan-50 text-cyan-800'}`}
+                        >
+                          <Dumbbell className="w-3 h-3" />
+                          {lotTrainingAdds > 0 ? `+${lotTrainingAdds} · ` : ''}{myTraining.pending}
+                        </motion.span>
+                      )}
+                      <div className="text-sm font-black text-slate-700">
+                        Tirage {currentIndex + 1} / {sessionWords.length}
+                      </div>
                     </div>
                   </div>
 
@@ -2244,7 +2390,7 @@ export const ClubVerbsPage: React.FC = () => {
                   {/* Chrono */}
                   <div className="flex items-center justify-center gap-1.5 mb-4 sm:mb-6">
                     <Clock className={`w-5 h-5 ${timeLeft <= 5 ? 'text-red-500 animate-bounce' : 'text-slate-400'}`} />
-                    <span className={`text-xl sm:text-2xl font-black font-mono tabular-nums ${
+                    <span data-testid="verb-timer" className={`text-xl sm:text-2xl font-black font-mono tabular-nums ${
                       timeLeft <= 5 ? 'text-red-500' : 'text-slate-700'
                     }`}>
                       {timeLeft}s
@@ -2252,24 +2398,7 @@ export const ClubVerbsPage: React.FC = () => {
                   </div>
 
                   {/* Tuiles de Scrabble (Rack Anagrammé) */}
-                  <div className="flex items-center justify-center flex-wrap gap-1.5 sm:gap-2 mb-6 sm:mb-8 notranslate" translate="no">
-                    {currentRack.split('').map((char, idx) => (
-                      <motion.div
-                        key={`${char}-${idx}`}
-                        initial={{ scale: 0.8, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{ delay: idx * 0.03 }}
-                        translate="no"
-                        className={`${
-                          currentRack.length >= 7
-                            ? 'w-9 h-11 sm:w-13 sm:h-15 text-lg sm:text-2xl'
-                            : 'w-10 h-12 sm:w-14 sm:h-16 text-xl sm:text-3xl'
-                        } bg-[#f7e6c4] border-2 border-[#d2b887] text-[#4a3520] rounded-xl flex items-center justify-center font-black shadow-md select-none transform hover:-translate-y-1 transition notranslate`}
-                      >
-                        {char}
-                      </motion.div>
-                    ))}
-                  </div>
+                  <VerbRack rack={currentRack} />
 
                   {/* Indicateur Multi-Solutions (masqué au résultat : les cartes de solution le remplacent) */}
                   {allSolutions.length > 1 && !showSolution && (
@@ -2307,47 +2436,11 @@ export const ClubVerbsPage: React.FC = () => {
 
                   {/* Formulaire de Saisie */}
                   {!showSolution ? (
-                    <form onSubmit={handleSubmitAnswer} autoComplete="off" className="max-w-md mx-auto space-y-3 sm:space-y-4 w-full">
-                      {/* Un seul verbe : aucune indication ; le badge « N verbes à trouver » couvre le cas multiple */}
-
-                      <div className="flex items-center gap-1.5 sm:gap-2 w-full">
-                        <input
-                          ref={inputRef}
-                          // type="search" + name neutre : Chrome Android n'affiche plus sa barre
-                          // d'autoremplissage (mots de passe, cartes, adresses) au-dessus du clavier
-                          type="search"
-                          name="anagramme-verbe"
-                          enterKeyHint="go"
-                          data-lpignore="true"
-                          data-form-type="other"
-                          value={userInput}
-                          onChange={handleInputChange}
-                          placeholder={allSolutions.length > 1 ? `Tapez les ${allSolutions.length} verbes...` : "Tapez l'infinitif..."}
-                          translate="no"
-                          className="notranslate [&::-webkit-search-cancel-button]:appearance-none flex-1 min-w-0 px-2.5 sm:px-4 py-2.5 sm:py-3.5 text-center text-base sm:text-xl font-black uppercase tracking-wider bg-slate-50 border-2 border-slate-300 rounded-xl sm:rounded-2xl focus:outline-none focus:border-emerald-500 focus:bg-white transition"
-                          autoComplete="off"
-                          autoCapitalize="characters"
-                          autoCorrect="off"
-                          spellCheck="false"
-                        />
-                        <button
-                          type="submit"
-                          onPointerDown={(e) => {
-                            // Empêche le blur de l'input et la fermeture du clavier virtuel sur mobile
-                            e.preventDefault();
-                          }}
-                          className="px-3.5 sm:px-6 py-2.5 sm:py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl sm:rounded-2xl font-bold text-xs sm:text-sm shadow-md transition shrink-0 whitespace-nowrap"
-                        >
-                          Valider
-                        </button>
-                      </div>
-                      {inputFeedback && (
-                        <p className="text-xs font-bold text-amber-700 bg-amber-50 py-1.5 px-3 rounded-xl border border-amber-300 animate-pulse flex items-center justify-center gap-1.5 shadow-xs">
-                          <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
-                          <span>{inputFeedback}</span>
-                        </p>
-                      )}
-                    </form>
+                    <VerbAnswerInput
+                      key={`${selectedBatch}-${currentIndex}-${targetWord}`}
+                      rack={currentRack} value={userInput} solutions={allSolutions} found={foundSolutions}
+                      inputRef={inputRef} onChange={setUserInput} onAnswer={processWordSubmission}
+                    />
                   ) : (
                     /* Révélation de la Solution */
                     <motion.div
@@ -2475,11 +2568,11 @@ export const ClubVerbsPage: React.FC = () => {
                         🎉 FÉLICITATIONS {playerName} !
                       </h2>
                       <p className="text-emerald-700 font-extrabold text-lg mt-1">
-                        Lot n°{selectedBatch + 1} Officiellement Validé !
+                        {sessionIsChallenge && isRecordingValidation ? '30/30 obtenu — enregistrement en cours…' : sessionIsChallenge && challengeSaveFailed !== null ? '30/30 obtenu — enregistrement à réessayer' : `Lot n°${selectedBatch + 1} validé !`}
                       </p>
                       <p className="text-slate-500 text-sm mt-2">
                         Score parfait : <strong className="text-slate-800">{validationScore} / 30</strong> (≥ {CERT_PASS_SCORE}/30).
-                        Votre exploit est enregistré sur Firebase et partagé avec tous les membres du club !
+                        {sessionIsChallenge ? ' Chaque nouveau lot te rapproche de ton prochain palier.' : ' Ta progression est sauvegardée dans ton parcours personnel.'}
                       </p>
                       {sessionIsChallenge && challengeSaveFailed !== null && profile && (
                         <div className="mt-4 rounded-2xl bg-rose-50 border border-rose-200 p-3 text-sm text-rose-800">
@@ -2504,17 +2597,27 @@ export const ClubVerbsPage: React.FC = () => {
                           <div className="min-w-0 text-sm leading-snug">
                             {myChallenge.finishedAt ? (
                               <>
-                                <strong className="font-black">Challenge 125 terminé !</strong> Arrivée n°{myChallenge.finishRank}
-                                {myChallenge.prize ? ` : ${myChallenge.prize.toLocaleString('fr-FR')} FCFA, après vérification par le club.` : '.'}
+                                <strong className="font-black">Défi bouclé · 125 lots validés !</strong>{' '}
+                                {challenge.winner?.slug === myChallenge.slug ? `Tu remportes ${formatFcfa(myChallenge.prize)} au total.` : `${formatFcfa(myChallenge.prize)} de paliers acquis.`}
                               </>
                             ) : (
                               <>
-                                <strong className="font-black text-amber-200">Challenge 125</strong> · {myChallenge.lots}/{CHALLENGE_LOTS} lots ·{' '}
-                                {myChallenge.rank === 1 ? 'en tête' : `${myChallenge.rank}e sur ${challenge.rows.length}`}
+                                <strong className="font-black text-amber-200">CAP 125</strong> · {myChallenge.lots}/{CHALLENGE_LOTS} lots.
+                                <p className="mt-1">Encore {(getMilestones().find((m) => m.toBatch > myChallenge.lots)?.toBatch || 125) - myChallenge.lots} lots pour le prochain palier de 150 F.</p>
+                                <p className="mt-1 text-xs text-slate-300">{formatFcfa(myChallenge.prize)} acquis. Chaque palier terminé ajoute automatiquement 150 F.</p>
                               </>
                             )}
                           </div>
                         </div>
+                      )}
+                      {sessionIsChallenge && challengeSaveFailed === null && !isRecordingValidation && myChallenge && !myChallenge.complete && (
+                        <TrainingCoach
+                          pending={myTraining.pending}
+                          lots={myChallenge.lots}
+                          addedThisLot={lotTrainingAdds}
+                          quotaReached={myChallenge.lots < CHALLENGE_LOTS && !getQuota(myChallenge, challengeNow).canValidate}
+                          onTrain={() => openCapTraining(true)}
+                        />
                       )}
                     </div>
                   ) : (
@@ -2523,7 +2626,7 @@ export const ClubVerbsPage: React.FC = () => {
                         <AlertCircle className="w-10 h-10" />
                       </div>
                       <h2 className="text-2xl font-black text-slate-800">
-                        {validationScore >= TIE_BREAK_MIN_SCORE ? 'Tout près du but !' : 'Presque là !'} Score : {validationScore} / 30
+                        {validationScore >= TIE_BREAK_MIN_SCORE ? 'Quelques verbes à consolider.' : 'Reprenons les verbes qui te résistent.'} {validationScore} / 30 retrouvés
                       </h2>
                       <p className="text-slate-600 text-sm mt-2">
                         La Certification du Lot requiert un sans-faute de <strong>{CERT_PASS_SCORE} / 30</strong>.
@@ -2531,8 +2634,18 @@ export const ClubVerbsPage: React.FC = () => {
 
                       {sessionIsChallenge && (
                         <p className="text-amber-800 text-sm font-bold mt-2">
-                          Challenge 125 : pas de Tie-Break. Revois les verbes ratés et rejoue le lot entier.
+                          Revois les verbes manqués, puis retente les trente tirages. Tes lots déjà validés restent acquis.
                         </p>
+                      )}
+                      {sessionIsChallenge && myChallenge && (
+                        <TrainingCoach
+                          failed
+                          pending={myTraining.pending}
+                          lots={myChallenge.lots}
+                          addedThisLot={lotTrainingAdds}
+                          quotaReached={false}
+                          onTrain={() => openCapTraining(true)}
+                        />
                       )}
 
                       {/* Carte Spéciale Tie-Break de Sauvetage (hors challenge) */}
@@ -2654,16 +2767,12 @@ export const ClubVerbsPage: React.FC = () => {
                       </button>
                     )
                   ) : (isValidationSession && validationScore < CERT_PASS_SCORE) || (isTieBreakSession && validationScore < sessionWords.length) ? (
-                    <button
-                      onClick={handleStartValidation}
-                      className="px-6 py-3 bg-amber-500 hover:bg-amber-600 text-white rounded-2xl font-bold text-sm shadow transition"
-                    >
-                      <RotateCcw className="w-4 h-4 inline mr-1.5" />
-                      Retenter la Certification du Lot
-                    </button>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <button onClick={() => void handleStartValidation()} className="rounded-2xl bg-amber-500 px-6 py-3 text-sm font-bold text-white hover:bg-amber-600"><RotateCcw className="mr-1.5 inline h-4 w-4" />Retenter les 30 tirages</button>
+                    </div>
                   ) : (
                     <button
-                      disabled={isRecordingValidation}
+                      disabled={isRecordingValidation || (sessionIsChallenge && challengeSaveFailed !== null)}
                       onClick={() => {
                         goToBatch(selectedBatch + 1);
                         setScreenMode('selector');
@@ -2689,87 +2798,41 @@ export const ClubVerbsPage: React.FC = () => {
           </div>
         )}
 
-        {/* ============================================================ */}
-        {/* ONGLET 2 : ÉVOLUTION DES MEMBRES                             */}
-        {/* ============================================================ */}
-        {activeTab === 'team' && (
-          <div className="space-y-6 sm:space-y-8">
-            {challenge.loaded && (challenge.rows.length > 0 || !challenge.winner) && (
-              <ChallengeBoard
-                rows={challenge.rows}
-                winner={challenge.winner}
-                followerDeadline={challenge.followerDeadline}
-                mySlug={profile?.slug}
-                onJoin={requestChallengeJoin}
-              />
-            )}
-
-            {/* La Grande Pyramide Collective */}
-            <div className="bg-gradient-to-br from-indigo-900 via-slate-900 to-slate-950 rounded-2xl sm:rounded-3xl p-5 sm:p-8 text-white shadow-xl relative overflow-hidden">
-              <div className="relative z-10">
-                <div className="flex items-center gap-2 mb-2">
-                  <Trophy className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400" />
-                  <span className="text-amber-300 text-[10px] sm:text-xs font-black tracking-widest uppercase">
-                    La Jauge Collective du Club Faizers
-                  </span>
-                </div>
-
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 mb-4">
-                  <div>
-                    <h2 className="text-2xl sm:text-4xl font-black tracking-tight">
-                      {clubTotalConqueredVerbs} <span className="text-slate-400 text-lg sm:text-xl font-normal">/ {MASTER_TIER_VERBS}</span>
-                    </h2>
-                    <p className="text-slate-300 text-xs sm:text-sm mt-1">
-                      Verbes uniques du programme Maître Club conquis par au moins un joueur du club.
-                    </p>
-                    {clubEliteConqueredVerbs > 0 && (
-                      <p className="text-amber-300 text-[11px] sm:text-xs mt-1 font-bold flex items-center gap-1">
-                        <Crown className="w-3.5 h-3.5 shrink-0" /> + {clubEliteConqueredVerbs} verbes bonus du Panthéon
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="text-left sm:text-right">
-                    <span className="text-xl sm:text-2xl font-black text-emerald-400">
-                      {((clubTotalConqueredVerbs / MASTER_TIER_VERBS) * 100).toFixed(1)}%
-                    </span>
-                    <span className="text-[11px] sm:text-xs text-slate-400 block">du programme Maître Club conquis</span>
-                  </div>
-                </div>
-
-                {/* Barre collective */}
-                <div className="w-full bg-slate-800 rounded-full h-3.5 sm:h-4 overflow-hidden border border-slate-700 p-0.5">
-                  <div
-                    className="bg-gradient-to-r from-emerald-500 to-teal-400 h-full rounded-full transition-all duration-500"
-                    style={{ width: `${Math.max(2, Math.min(100, (clubTotalConqueredVerbs / MASTER_TIER_VERBS) * 100))}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Cette semaine au club (calculé depuis le fil d'activité) */}
-            <WeeklyClubPanel
-              events={clubActivities}
-              membersCount={leaderboard.length}
-              myName={profile?.displayName}
-              onStartTraining={() => {
+        {/* Training CAP 125 : les verbes ratés dans les lots du défi */}
+        {activeTab === 'cap-training' && (
+          myChallenge && profile ? (
+            <Cap125Training
+              slug={myChallenge.slug}
+              cards={myTrainingCards}
+              me={myChallenge}
+              onBack={() => {
+                challengeSyncedSlug.current = '';
+                setChallengePractice(false);
                 setActiveTab('training');
                 setScreenMode('selector');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
             />
+          ) : (
+            <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-600">Le training est réservé aux inscrits du CAP 125.</p>
+          )
+        )}
 
-            {/* Grille : Classement & Fil d'Activité en Direct */}
+        {/* ============================================================ */}
+        {/* ONGLET 2 : ÉVOLUTION DES MEMBRES                             */}
+        {/* ============================================================ */}
+        {activeTab === 'team' && (
+          <div className="space-y-4">
+            {/* Les membres d'abord. Grille : Classement & Fil d'Activité en Direct */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* Tableau d'Honneur des Membres */}
-              <div className="lg:col-span-2 bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 border border-slate-200 shadow-sm">
-                <div className="flex items-center justify-between mb-4">
+              <div data-testid="classement" className="lg:col-span-2 self-start bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 border border-slate-200 shadow-sm">
+                <div className="flex items-center justify-between mb-2">
                   <div>
                     <h3 className="font-extrabold text-slate-900 text-base sm:text-lg flex items-center gap-2">
                       <Award className="w-5 h-5 text-indigo-600" />
-                      Tableau d'Honneur des Faizers
+                      Tableau d’honneur
                     </h3>
-                    <p className="text-[11px] sm:text-xs text-slate-500">Mise à jour en temps réel via Firebase</p>
                   </div>
                   <span className="text-xs font-bold text-slate-400">
                     {leaderboard.length} joueur{leaderboard.length > 1 ? 's' : ''}
@@ -2782,7 +2845,7 @@ export const ClubVerbsPage: React.FC = () => {
                       <tr className="border-b border-slate-100 text-slate-400 text-[10px] sm:text-xs font-bold uppercase">
                         <th className="pb-2.5 sm:pb-3 pl-1 sm:pl-2">Rang</th>
                         <th className="pb-2.5 sm:pb-3">Joueur</th>
-                        <th className="pb-2.5 sm:pb-3 text-center" title="Nombre de lots officiellement validés (≥ 30/30 ou tie-break)">Lots Validés</th>
+                        <th className="pb-2.5 sm:pb-3 text-center" title="Nombre de lots officiellement validés (≥ 30/30 ou tie-break)">Lots</th>
                         <th className="pb-2.5 sm:pb-3 text-center">Verbes</th>
                         <th className="pb-2.5 sm:pb-3 text-right pr-1 sm:pr-2">En cours</th>
                       </tr>
@@ -2802,10 +2865,10 @@ export const ClubVerbsPage: React.FC = () => {
                               player.slug === profile?.slug ? 'bg-emerald-50/50 font-bold' : ''
                             }`}
                           >
-                            <td className="py-2.5 sm:py-3.5 pl-1 sm:pl-2 font-black text-slate-500">
+                            <td className="py-2 pl-1 sm:pl-2 font-black text-slate-500">
                               {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}
                             </td>
-                            <td className="py-2.5 sm:py-3.5 font-bold text-slate-800 notranslate" translate="no">
+                            <td className="py-2 font-bold text-slate-800 notranslate" translate="no">
                               {player.displayName}
                               {isPantheonMember(player.validatedBatches) && (
                                 <Crown
@@ -2829,13 +2892,13 @@ export const ClubVerbsPage: React.FC = () => {
                                 </span>
                               )}
                             </td>
-                            <td className="py-2.5 sm:py-3.5 text-center font-black text-indigo-600">
+                            <td className="py-2 text-center font-black text-indigo-600">
                               {player.completedBatches || 0}
                             </td>
-                            <td className="py-2.5 sm:py-3.5 text-center font-black text-emerald-600">
+                            <td className="py-2 text-center font-black text-emerald-600">
                               {countVerbsInBatches(player.validatedBatches)}
                             </td>
-                            <td className="py-2.5 sm:py-3.5 text-right pr-1 sm:pr-2 text-[11px] sm:text-xs font-semibold text-slate-500">
+                            <td className="py-2 text-right pr-1 sm:pr-2 text-[11px] sm:text-xs font-semibold text-slate-500">
                               Lot {(player.currentBatch || 0) + 1}
                             </td>
                           </tr>
@@ -2907,6 +2970,45 @@ export const ClubVerbsPage: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {/* Cette semaine au club (calculé depuis le fil d'activité) */}
+            <WeeklyClubPanel
+              events={clubActivities}
+              membersCount={leaderboard.length}
+              myName={profile?.displayName}
+              onStartTraining={() => {
+                setActiveTab('training');
+                setScreenMode('selector');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+
+            {challenge.loaded && !challengeClosed && (challenge.rows.length > 0 || !challenge.winner) && (
+              <ChallengeBoard
+                rows={challenge.rows}
+                winner={challenge.winner}
+                followerDeadline={challenge.followerDeadline}
+                mySlug={profile?.slug}
+                onJoin={requestChallengeJoin}
+              />
+            )}
+
+            <JaugeClub
+              conquis={clubTotalConqueredVerbs}
+              total={MASTER_TIER_VERBS}
+              unite="verbes"
+              detail="Verbes du programme Maître Club validés par au moins un joueur."
+              bonus={clubEliteConqueredVerbs > 0 ? `+ ${clubEliteConqueredVerbs} verbes du Panthéon.` : undefined}
+              couleur="bg-emerald-600"
+            />
+
+            <Link
+              to="/challenges"
+              className="flex min-h-11 items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-800 hover:border-emerald-300"
+            >
+              Palmarès des défis du club
+              <ChevronRight className="w-4 h-4 text-slate-500" />
+            </Link>
           </div>
         )}
 
@@ -3031,7 +3133,7 @@ export const ClubVerbsPage: React.FC = () => {
         {/* ONGLET 3 : CODEX (palier Maître Club + Panthéon bonus)      */}
         {/* ============================================================ */}
         {activeTab === 'codex' && (
-          <div className="space-y-6">
+          <div className="space-y-3">
             {/* Choix du palier */}
             {HAS_ELITE_TIER && (
               <div className="grid grid-cols-2 gap-2 p-1 bg-white border border-slate-200 rounded-2xl shadow-sm">
@@ -3063,83 +3165,41 @@ export const ClubVerbsPage: React.FC = () => {
             )}
 
             {/* Moteur de Recherche & Filtres */}
-            <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center gap-4">
-              <div className="relative flex-1 w-full">
-                <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
+            <div className="bg-white rounded-2xl p-3 sm:p-4 border border-slate-200 grid grid-cols-[1fr_auto] gap-2">
+              <div className="relative min-w-0">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  type="text"
+                  type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Rechercher un verbe (ex: AGIR, CODER, DÉFINITION)..."
-                  className="w-full pl-11 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold focus:outline-none focus:border-emerald-500 focus:bg-white transition"
+                  placeholder="Un verbe ou un sens"
+                  aria-label="Rechercher un verbe ou un sens"
+                  className="w-full pl-10 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:border-emerald-500 focus:bg-white transition"
                 />
               </div>
+              <select
+                aria-label="Longueur des verbes"
+                value={String(lengthFilter)}
+                onChange={(e) => setLengthFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+                className="min-h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm font-semibold text-slate-700 focus:border-emerald-500 focus:outline-none"
+              >
+                <option value="all">Longueur</option>
+                {[4, 5, 6, 7, 8, 9].map((len) => <option key={len} value={len}>{len} lettres</option>)}
+              </select>
+            </div>
 
-              {/* Filtre Longueur */}
-              <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
-                <button
-                  onClick={() => setLengthFilter('all')}
-                  className={`px-3 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
-                    lengthFilter === 'all'
-                      ? 'bg-emerald-600 text-white shadow'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  Tous ({codexTier === 'master' ? MASTER_TIER_VERBS : ELITE_TIER_VERBS})
-                </button>
-                {[4, 5, 6, 7, 8, 9].map((len) => (
-                  <button
-                    key={len}
-                    onClick={() => setLengthFilter(len)}
-                    className={`px-3 py-2 rounded-xl text-xs font-bold transition ${
-                      lengthFilter === len
-                        ? 'bg-emerald-600 text-white shadow'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    {len}L
-                  </button>
-                ))}
+            <p className="px-1 text-xs text-slate-600">
+              <strong>{filteredVerbs.length.toLocaleString('fr-FR')}</strong> verbe{filteredVerbs.length > 1 ? 's' : ''}.{' '}
+              ←D : une lettre devant. →S : une lettre derrière. <span className="text-rose-700">✗A</span> : futur refusé.{' '}
+              <button type="button" onClick={openGuide} className="font-bold text-emerald-700 underline">Toutes les marques</button>
+            </p>
+
+            {filteredVerbs.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">Aucun verbe ne correspond.</div>
+            ) : (
+              <div className="club-longs">
+                <CodexVerbes key={`${codexTier}|${searchQuery}|${lengthFilter}`} verbes={filteredVerbs} />
               </div>
-            </div>
-
-            {/* Compteur de résultats */}
-            <div className="flex items-center justify-between text-xs text-slate-500 px-2">
-              <span>{filteredVerbs.length} verbe{filteredVerbs.length > 1 ? 's' : ''} trouvé{filteredVerbs.length > 1 ? 's' : ''}</span>
-              <span>Triés par longueur puis par ordre alphabétique</span>
-            </div>
-
-            <VerbLegend onOpenGuide={openGuide} />
-
-            {/* Grille des Verbes */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3">
-              {filteredVerbs.slice(0, 120).map((v) => (
-                <div
-                  key={v.word}
-                  className="bg-white p-3 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md transition flex flex-col"
-                >
-                  <div className="flex items-center justify-between">
-                    <span
-                      translate="no"
-                      className="notranslate font-black text-slate-900 tracking-wide text-base sm:text-lg"
-                    >
-                      {v.word}
-                    </span>
-                    <span className="bg-slate-100 text-slate-600 text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-md">
-                      {v.length}L
-                    </span>
-                  </div>
-                  <div className="mt-1.5">
-                    <VerbInfo word={v.word} details={v.details} />
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {filteredVerbs.length > 120 && (
-              <p className="text-center text-xs text-slate-400 py-4">
-                Affichage des 120 premiers verbes. Utilisez la recherche pour affiner.
-              </p>
             )}
           </div>
         )}

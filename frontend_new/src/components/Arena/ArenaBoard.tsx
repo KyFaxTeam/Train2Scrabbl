@@ -20,6 +20,8 @@ interface ArenaBoardProps {
     fluid?: boolean;
     /** Saisie au doigt d'un jeton deja pose : on peut le deplacer ou le rendre au chevalet. */
     onPlacedTouchStart?: (e: React.TouchEvent, char: string, rackId: number) => void;
+    /** Points du coup en cours de pose, affiches en pastille sur la derniere lettre du mot. */
+    scoreBadge?: { row: number; col: number; score: number };
 }
 
 const BONUS_LABELS: Record<string, string> = {
@@ -43,7 +45,8 @@ export const ArenaBoard: React.FC<ArenaBoardProps> = ({
     onTileRemove,
     onDropTile,
     fluid = false,
-    onPlacedTouchStart
+    onPlacedTouchStart,
+    scoreBadge
 }) => {
     const [activeCell, setActiveCell] = useState<{ r: number, c: number } | null>(null);
     const [direction, setDirection] = useState<'H' | 'V'>('H');
@@ -168,6 +171,23 @@ export const ArenaBoard: React.FC<ArenaBoardProps> = ({
                         BONUS_TEXT_COLORS[bonusKey] || 'text-slate-500/50'
                     )}>
                         {isCenter ? '★' : BONUS_LABELS[bonusKey]}
+                    </span>
+                )}
+
+                {scoreBadge && scoreBadge.row === row && scoreBadge.col === col && (
+                    <span
+                        data-testid="score-preview"
+                        aria-live="polite"
+                        aria-label={`${scoreBadge.score} points`}
+                        className={clsx(
+                            "absolute z-20 pointer-events-none min-w-[4.2cqw] h-[4.2cqw] px-[0.8cqw] rounded-full",
+                            "flex items-center justify-center bg-emerald-600 text-white font-black tabular-nums leading-none",
+                            "text-[2.7cqw] shadow-md ring-2 ring-white",
+                            row === 0 ? "top-[55%]" : "-top-[35%]",
+                            col === BOARD_SIZE - 1 ? "-left-[35%]" : "-right-[35%]"
+                        )}
+                    >
+                        {scoreBadge.score}
                     </span>
                 )}
 

@@ -7,6 +7,9 @@ export default {
   theme: {
     extend: {
       colors: {
+        // Couleur du programme du club affiche (violet par defaut, voir index.css)
+        club: Object.fromEntries([50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950].map(n => [n, `rgb(var(--club-${n}) / <alpha-value>)`])),
+        'club-fin': { 700: 'rgb(var(--club-fin-700) / <alpha-value>)', 900: 'rgb(var(--club-fin-900) / <alpha-value>)' },
         lexis: {
           slate: '#1e293b',
           emerald: '#10b981',

@@ -110,6 +110,50 @@ export class Lexicon {
         return false;
     }
 
+    /** Nombre de mots : borne haute de la plage de depart de `narrow`. */
+    get count(): number { return this.size; }
+
+    /**
+     * Resserre une plage de mots partageant un prefixe de `depth` lettres aux
+     * seuls mots dont la lettre suivante est `ch` (code 65-90). Le lexique est
+     * trie : dans la plage, le mot egal au prefixe vient en tete, puis les
+     * autres par lettre `depth` croissante - deux dichotomies suffisent.
+     * Renvoie `false` si la plage devient vide, sinon met a jour `range`.
+     *
+     * C'est un parcours d'arbre de prefixes sans arbre : rien a construire ni a
+     * garder en memoire (voir l'en-tete sur le cout d'un Set ou d'un GADDAG).
+     */
+    narrow(range: Int32Array, depth: number, ch: number): boolean {
+        const key = (i: number) => (this.lengths[i] <= depth ? -1 : this.blob.charCodeAt(this.offsets[i] + depth));
+        let low = range[0];
+        let high = range[1];
+        while (low < high) {
+            const mid = (low + high) >> 1;
+            if (key(mid) < ch) low = mid + 1; else high = mid;
+        }
+        const first = low;
+        high = range[1];
+        while (low < high) {
+            const mid = (low + high) >> 1;
+            if (key(mid) <= ch) low = mid + 1; else high = mid;
+        }
+        if (first === low) return false;
+        range[0] = first;
+        range[1] = low;
+        return true;
+    }
+
+    /** Vrai si la plage (prefixe de `length` lettres) contient le prefixe lui-meme comme mot. */
+    isWordRange(range: Int32Array, length: number): boolean {
+        return this.lengths[range[0]] === length;
+    }
+
+    /** Le mot en tete de plage (a appeler quand `isWordRange` est vrai). */
+    wordAt(index: number): string {
+        const start = this.offsets[index];
+        return this.blob.slice(start, start + this.lengths[index]);
+    }
+
     /**
      * Les mots dont la longueur est comprise entre `min` et `max`.
      * Materialise a la demande puis conserve : le vivier de decor n'utilise que

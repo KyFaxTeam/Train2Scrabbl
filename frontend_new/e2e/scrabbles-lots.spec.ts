@@ -1,0 +1,121 @@
+import { test, expect, type Page } from '@playwright/test';
+
+/** En local, la base est une memoire du navigateur (databaseTransport) : rien ne part vers le club. */
+async function entrer(page: Page, url: string) {
+    const erreurs: string[] = [];
+    page.on('pageerror', (e) => erreurs.push(e.message));
+    await page.addInitScript(() => {
+        localStorage.setItem('faizers_verb_user', 'TESTEUR');
+        localStorage.setItem('faizers_cheres_intro_vue', '1');
+    });
+    await page.goto(url);
+    return erreurs;
+}
+
+const solutions = (page: Page, cle: string) => page.evaluate(async (c) => {
+    const { PROGRAMMES } = await import(/* @vite-ignore */ '/src/data/programmesClub.ts' as string);
+    return PROGRAMMES[c].lot(0).map((f: { word: string; mots?: string[]; base?: string }) => ({ word: f.word, mots: f.mots ?? [f.word], base: f.base }));
+}, cle);
+
+const tri = (s: string) => [...s].sort().join('');
+
+for (const { cle, url, lettres } of [
+    { cle: 'sept', url: '/scrabbles', lettres: 7 },
+    { cle: 'longs', url: '/scrabbles/8', lettres: 8 },
+]) {
+    test(`${cle} : lot au format Lettres cheres, certification 30/30, lot suivant ouvert`, async ({ page }) => {
+        test.setTimeout(180_000);
+        const erreurs = await entrer(page, url);
+        await expect(page.getByTestId('tirage-card')).toHaveCount(30);
+        await expect(page.getByRole('button', { name: /Lancer la Certification/ })).toBeVisible();
+        const lot = await solutions(page, cle);
+
+        await page.getByRole('button', { name: /Lancer la Certification/ }).click();
+        for (let i = 0; i < 30; i++) {
+            await expect(page.getByText(`Tirage ${i + 1} / 30`)).toBeVisible();
+            const rack = await page.getByTestId('verb-tile').allInnerTexts();
+            expect(rack).toHaveLength(7);
+            const pose = await page.getByTestId('lettres-posees').isVisible()
+                ? await page.getByTestId('lettres-posees').locator('span').allInnerTexts() : [];
+            if (lettres === 7) expect(pose).toHaveLength(0); else expect(pose.length).toBeGreaterThan(0);
+            const cherche = tri([...pose, ...rack].join(''));
+            const fiche = lot.find((f: { word: string; base?: string }) => tri(f.word) === cherche && (!f.base || f.base === pose.join('')))!;
+            expect(fiche, cherche).toBeTruthy();
+            await page.getByTestId('verb-answer-form').locator('input').fill(fiche.mots[fiche.mots.length - 1]);
+            await expect(page.getByText('Scrabble trouvé, +50 points')).toBeVisible();
+            await page.keyboard.press('Enter');
+        }
+        await expect(page.getByText(/Lot n°1 validé/)).toBeVisible();
+        await page.getByRole('button', { name: /Passer au Lot n°2/ }).click();
+        await expect(page.getByText(/Composition du Lot n°2/)).toBeVisible();
+        expect(erreurs).toEqual([]);
+    });
+}
+
+test('un tirage passe : les mots s’affichent et on enchaine', async ({ page }) => {
+    test.setTimeout(90_000);
+    await entrer(page, '/scrabbles');
+    await page.getByRole('button', { name: /Lancer la Certification/ }).click();
+    await expect(page.getByText('Non trouvé')).toBeVisible({ timeout: 35_000 });
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Tirage 2 / 30')).toBeVisible();
+});
+
+test('le programme Lettres cheres garde son format', async ({ page }) => {
+    await entrer(page, '/cheres');
+    await expect(page.getByText('Programme de 30 mots Lettres Chères')).toBeVisible();
+    await expect(page.getByText(/Composition du Lot n°1 \(30 mots\)/)).toBeVisible();
+    await page.getByRole('button', { name: /Lancer la Certification/ }).click();
+    await expect(page.getByTestId('verb-rack')).toBeVisible();
+    await expect(page.getByTestId('lettres-posees')).toHaveCount(0);
+});
+
+test('plateau 8 et + : sept jetons, un mot de 8 lettres ou plus, solution visible', async ({ page }) => {
+    test.setTimeout(60_000);
+    const erreurs = await entrer(page, '/training?mode=longs');
+    const objectif = page.getByTestId('training-longs-objective');
+    await expect(objectif).toBeVisible({ timeout: 40_000 });
+    expect(Number((await objectif.innerText()).match(/(\d+) lettres/)![1])).toBeGreaterThanOrEqual(8);
+    await page.getByRole('button', { name: 'Voir la solution' }).click();
+    await expect(page.getByText('Solution révélée')).toBeVisible();
+    expect(erreurs).toEqual([]);
+});
+
+test('fiches de 7 : la 8e lettre et ses mots, memes mots que l’Arena', async ({ page }) => {
+    const erreurs = await entrer(page, '/scrabbles');
+    const ext = page.getByTestId('extensions');
+    await expect(ext).toHaveCount(30);
+    const tirages: string[] = (await solutions(page, 'sept')).map((f: { word: string }) => tri(f.word));
+    await expect(ext.first().getByRole('button')).toBeEnabled({ timeout: 30_000 });
+
+    const { recu, attendu } = await page.evaluate(async (ts) => {
+        const { extensionsDe } = await import(/* @vite-ignore */ '/src/services/extensionsTirages.ts' as string);
+        const { getDictionary } = await import(/* @vite-ignore */ '/src/services/dictionaryService.ts' as string);
+        const recu: Record<string, string[]> = {}, attendu: Record<string, string[]> = {};
+        for (const t of ts) recu[t] = (await extensionsDe(t)).flatMap((e: { lettre: string; mots: string[] }) => e.mots.map((m) => e.lettre + m)).sort();
+        for (const c of await getDictionary()) for (const e of c.entries) {
+            if (ts.includes(e.draw)) attendu[e.draw] = e.extensions.map((x: { letter: string; word: string }) => x.letter + x.word).sort();
+        }
+        return { recu, attendu };
+    }, tirages);
+    expect(Object.keys(attendu)).toHaveLength(30);
+    // Le lexique du jeu a en plus les mots ajoutes par le club (GENRER) : aucun autre ecart admis.
+    const sansAjouts = Object.fromEntries(Object.entries(recu).map(([t, l]) => [t, l.filter((m) => !/^.GENR/.test(m))]));
+    expect(sansAjouts).toEqual(attendu);
+
+    await ext.nth(1).getByRole('button').click();
+    await expect(ext.nth(1).getByText('+S', { exact: true })).toBeVisible();
+    await expect(ext.nth(1).getByRole('link', { name: 'TANIERES' })).toBeVisible();
+    expect(erreurs).toEqual([]);
+});
+
+test('Codex : plus dans le menu, l’ancien lien ouvre l’Arena', async ({ page }) => {
+    const erreurs = await entrer(page, '/codex');
+    await expect(page).toHaveURL(/\/arena\?world=explorer/);
+    await expect(page.getByPlaceholder('Rechercher...').filter({ visible: true }).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/22.?632 tirages/).first()).toBeVisible({ timeout: 20_000 });
+    await page.getByPlaceholder('Rechercher...').filter({ visible: true }).first().fill('BACCARA');
+    await expect(page.getByText('AAABCCR').or(page.getByText('BACCARA')).first()).toBeVisible();
+    await expect(page.locator('a[href$="/codex"]')).toHaveCount(0);
+    expect(erreurs).toEqual([]);
+});

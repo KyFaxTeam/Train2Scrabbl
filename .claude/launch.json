@@ -39,6 +39,22 @@
       ],
       "cwd": "frontend_new",
       "port": 5181
+    },
+    {
+      "name": "e2e-5173",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "5173",
+        "--strictPort"
+      ],
+      "cwd": "frontend_new",
+      "port": 5173
     }
   ]
 }

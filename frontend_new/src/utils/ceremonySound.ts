@@ -1,5 +1,9 @@
+import { feedbackSoundEnabled, registerSoundContext } from './verbFeedbackSound';
+
 // Sons de cérémonie du Panthéon : déclic de cadenas + fanfare de cuivres synthétiques
 export function playCeremony(ctx: AudioContext, type: 'unlock' | 'fanfare') {
+  if (!feedbackSoundEnabled()) { void ctx.close().catch(() => undefined); return; }
+  registerSoundContext(ctx);
   const master = ctx.createGain();
   master.gain.value = type === 'unlock' ? 0.12 : 0.16;
   master.connect(ctx.destination);
@@ -55,6 +59,7 @@ export function playCeremony(ctx: AudioContext, type: 'unlock' | 'fanfare') {
 /** Fanfare seule (à jouer sur un clic : sans geste de l'utilisateur, le navigateur coupe le son). */
 export function playFanfare() {
   try {
+    if (!feedbackSoundEnabled()) return;
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     playCeremony(new AudioCtx(), 'fanfare');

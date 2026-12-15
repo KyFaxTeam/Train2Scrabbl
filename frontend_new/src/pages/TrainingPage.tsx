@@ -3,8 +3,17 @@ import { generateBatch } from '../services/trainingService';
 import type { Puzzle, TrainingMode } from '../services/trainingService';
 import { pseudoCourant, AucunVerbeJoue } from '../services/verbTargetsService';
 import { firebaseVerbsService } from '../services/firebaseVerbsService';
-import { Link } from 'react-router-dom';
+import { firebaseExpensiveService } from '../services/firebaseExpensiveService';
+import { Link, useLocation } from 'react-router-dom';
+import { useCapTraining } from '../components/Challenge/useChallenge';
+import { TrainingBubble } from '../components/Challenge/TrainingBubble';
+import { challengeService, isTrainingCardPending, CHALLENGE_START_MS, CHALLENGE_END_MS } from '../services/challengeService';
 import { Rack3D } from '../components/Training/Rack3D';
+import { CheresBilan, CheresIntro } from '../components/Training/CheresUi';
+import { MotsRevises } from '../components/Training/MotsRevises';
+import { noterExercice } from '../services/trainingHistory';
+import { MoveChecker } from '../engine/services/MoveChecker';
+import { LETTRES_CHERES, introCheresVue, leconDuTop, marquerIntroCheresVue, type LigneBilan } from '../components/Training/cheres';
 import { EngineWorkerClient, type InitProgress, type MoveReview } from '../engine/WorkerClient';
 import { ArenaBoard } from '../components/Arena/ArenaBoard';
 import { useLearningStore } from '../store/useLearningStore';
@@ -13,18 +22,37 @@ import { useTouchDragDrop } from '../hooks/useTouchDragDrop';
 import type { XPReward, WordMastery } from '../types';
 import { clsx } from 'clsx';
 import confetti from 'canvas-confetti';
-import { RefreshCw, Check, Eye, Flame, Star, Loader2, AlertTriangle, Undo2, Shuffle, ArrowRight, ZoomIn, ZoomOut, X, SkipForward, LogIn } from 'lucide-react';
+import { RefreshCw, Check, Eye, Flame, Star, Loader2, AlertTriangle, Undo2, Shuffle, ArrowRight, ZoomIn, ZoomOut, X, SkipForward, LogIn, Dumbbell, Trophy, Layers, Gem, BookOpenCheck } from 'lucide-react';
 
 const MODE_KEY = 'faizers_training_mode';
 const ZOOM_KEY = 'faizers_training_zoom';
 
-function modeInitial(): TrainingMode {
+function modeInitial(search: string): TrainingMode {
+    const isChallengeOver = Date.now() >= CHALLENGE_END_MS;
+    const param = new URLSearchParams(search).get('mode');
+    if (param === 'cheres') return 'cheres';
+    if (param === 'verbes') return 'verbes';
+    if (param === 'libre') return 'libre';
+    if (param === 'longs') return 'longs';
+    // Lien du CAP 125 : /training?mode=cap (uniquement si le défi est en cours)
+    if (!isChallengeOver && param === 'cap') return 'cap';
     try {
-        return localStorage.getItem(MODE_KEY) === 'libre' ? 'libre' : 'verbes';
+        const saved = localStorage.getItem(MODE_KEY);
+        if (saved === 'cap' && isChallengeOver) {
+            localStorage.setItem(MODE_KEY, 'verbes');
+            return 'verbes';
+        }
+        if (saved === 'libre' || saved === 'longs' || saved === 'cheres' || saved === 'verbes' || (saved === 'cap' && !isChallengeOver)) return saved;
+        // Premiere visite sans compte : les verbes demandent un pseudo, les
+        // lettres cheres se jouent tout de suite. C'est la porte d'entree du club.
+        return pseudoCourant() ? 'verbes' : 'cheres';
     } catch {
         return 'verbes';
     }
 }
+
+/** Libelles des onglets sur telephone. */
+const COURT: Partial<Record<TrainingMode, string>> = { cheres: 'Chères', libre: '7 L', longs: '8 L+' };
 
 const DIFFICULTY_LABEL: Record<Puzzle['metadata']['difficulty'], string> = {
     facile: 'Facile',
@@ -43,8 +71,7 @@ interface Collage {
 
 interface PlayResult {
     correct: boolean;
-    /** Le meilleur scrabble du mot attendu, pour le montrer sur demande apres une reussite. */
-    meilleur: Collage;
+    top: Collage | null;
     title: string;
     playedWord: string;
     expectedWord: string;
@@ -53,6 +80,8 @@ interface PlayResult {
     wordsFormed: string[];
     xp: XPReward;
     mastery?: WordMastery;
+    /** Le coup a commenter (celui du joueur s'il a trouve, sinon la solution). */
+    coup: { word: string; row: number; col: number; direction: 'H' | 'V' };
 }
 
 const TrainingPage: React.FC = () => {
@@ -63,7 +92,7 @@ const TrainingPage: React.FC = () => {
     const [placedTiles, setPlacedTiles] = useState<{ row: number; col: number; char: string; rackId: number }[]>([]);
     const [selectedRackTile, setSelectedRackTile] = useState<number | null>(null);
     const [rackTiles, setRackTiles] = useState<{ char: string; id: number; used: boolean }[]>([]);
-    const [feedback, setFeedback] = useState<'idle' | 'checking' | 'refused' | 'success' | 'error'>('idle');
+    const [feedback, setFeedback] = useState<'idle' | 'checking' | 'refused' | 'alternative' | 'success' | 'error'>('idle');
     const [refusal, setRefusal] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [progress, setProgress] = useState<InitProgress | null>(null);
@@ -79,10 +108,41 @@ const TrainingPage: React.FC = () => {
     /** Mode verbes impossible : joueur non connecte, ou aucun verbe joue. */
     const [aucunVerbe, setAucunVerbe] = useState<{ connecte: boolean } | null>(null);
     const [annonce, setAnnonce] = useState<string | null>(null);
+    /** Lettres cheres : les grilles jouees du lot, et le bilan affiche a la fin. */
+    const [bilan, setBilan] = useState<LigneBilan[]>([]);
+    const [voirBilan, setVoirBilan] = useState(false);
+    const [introCheres, setIntroCheres] = useState(() => !introCheresVue());
+    /** La liste des mots deja travailles (KPI de l'entrainement). */
+    const [voirMots, setVoirMots] = useState(false);
+    /** Le lot se calcule encore (les grilles arrivent une a une). */
+    const generationEnCours = useRef(false);
+    /** Le joueur a fini les grilles deja pretes : la suivante s'affichera des qu'elle arrive. */
+    const attenteSuivante = useRef(false);
+    const [attente, setAttente] = useState(false);
     const annonceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const batchToken = useRef(0);
-    const [mode, setMode] = useState<TrainingMode>(modeInitial);
+    const resolvingPuzzle = useRef(false);
+    const location = useLocation();
+    const isChallengeOver = Date.now() >= CHALLENGE_END_MS;
+    const [mode, setMode] = useState<TrainingMode>(() => modeInitial(location.search));
     const pseudo = useMemo(() => pseudoCourant(), []);
+    const slug = useMemo(() => (pseudo ? firebaseVerbsService.slugify(pseudo) : ''), [pseudo]);
+    // Training CAP 125 : uniquement les verbes rates dans les lots du defi
+    const cap = useCapTraining(slug);
+    const capRef = useRef(cap);
+    useEffect(() => { capRef.current = cap; });
+
+    // Si le challenge est terminé, on bascule automatiquement le mode hors de 'cap'
+    useEffect(() => {
+        if (mode === 'cap' && isChallengeOver) {
+            setMode('verbes');
+            try { localStorage.setItem(MODE_KEY, 'verbes'); } catch { /* ignore */ }
+        }
+    }, [mode, isChallengeOver]);
+    /** Plus aucun verbe a retrouver dans le training CAP. */
+    const [capVide, setCapVide] = useState(false);
+    const [capClosed, setCapClosed] = useState(false);
+    const capLance = useRef(false);
 
     // Le plateau prend le plus grand carre qui tient dans l'espace libre. Sur un
     // ecran tout en hauteur (telephone) ce carre laisse du vide au-dessus et en
@@ -128,7 +188,7 @@ const TrainingPage: React.FC = () => {
     /** Le joueur reprend la main apres un refus : le message et le bouton rouge s'effacent. */
     const effacerRefus = () => {
         setRefusal(null);
-        setFeedback(f => (f === 'refused' ? 'idle' : f));
+        setFeedback(f => (f === 'refused' || f === 'alternative' ? 'idle' : f));
     };
 
     // D&D: drop handler used by both desktop and touch
@@ -190,12 +250,23 @@ const TrainingPage: React.FC = () => {
 
     useEffect(() => {
         startSession();
-        startNewBatch();
+        // Le mode CAP attend le training du joueur (effet suivant)
+        if (mode !== 'cap') startNewBatch();
         return () => { endSession(); };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    // Mode CAP : on lance des que l'inscription et le training sont lus ; un non-inscrit repart sur ses verbes
+    useEffect(() => {
+        if (mode !== 'cap' || !cap.loaded || capLance.current) return;
+        capLance.current = true;
+        if (cap.member) startNewBatch('cap');
+        else changerMode('verbes');
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [mode, cap.loaded, cap.member]);
+
     const setupPuzzle = (puzzle: Puzzle) => {
+        resolvingPuzzle.current = false;
         setPlacedTiles([]);
         setFeedback('idle');
         effacerRefus();
@@ -213,8 +284,15 @@ const TrainingPage: React.FC = () => {
         if (m === mode) return;
         setMode(m);
         try { localStorage.setItem(MODE_KEY, m); } catch { /* preference non conservee */ }
+        if (m === 'cap') capLance.current = true;
         startNewBatch(m);
     };
+
+    /** Les verbes du training CAP encore a retrouver, les plus resistants d'abord. */
+    const verbesCap = (cards = capRef.current.cards) => Object.entries(cards)
+        .filter(([, carte]) => isTrainingCardPending(carte))
+        .sort(([, a], [, b]) => (b.misses - b.hits) - (a.misses - a.hits) || a.addedAt - b.addedAt)
+        .map(([verbe, carte]) => ({ verbe, lot: carte.lot, misses: carte.misses }));
 
     const startNewBatch = async (m: TrainingMode = mode) => {
         // Un lot arrivant par morceaux, il faut savoir a quel lot chaque
@@ -226,24 +304,56 @@ const TrainingPage: React.FC = () => {
         try {
             setError(null);
             setAucunVerbe(null);
+            setCapVide(false);
+            setCapClosed(false);
             setPuzzles([]);
             setCurrentPuzzleIndex(0);
+            setBilan([]);
+            setVoirBilan(false);
+            attenteSuivante.current = false;
+            setAttente(false);
+            if (m === 'cap' && !challengeService.trainingOpen(capRef.current.me)) {
+                setCapClosed(true);
+                return;
+            }
+            const verbes = m === 'cap' ? verbesCap(await challengeService.readTraining(slug)) : [];
+            if (batchToken.current !== token) return;
+            if (m === 'cap' && verbes.length === 0) {
+                setCapVide(true);
+                return;
+            }
             EngineWorkerClient.getInstance().setProgressListener(setProgress);
 
             // Le premier exercice s'affiche des qu'il est pret, les suivants se
             // calculent pendant que le joueur cherche. Auparavant les cinq
             // etaient generes en serie avant le premier pixel utile.
             let first = true;
-            await generateBatch(5, puzzle => {
+            generationEnCours.current = true;
+            const lot = await generateBatch(5, (puzzle, index) => {
                 if (batchToken.current !== token) return;
                 setPuzzles(prev => [...prev, puzzle]);
                 if (first) {
                     first = false;
                     setupPuzzle(puzzle);
                     setProgress(null);
+                } else if (attenteSuivante.current) {
+                    attenteSuivante.current = false;
+                    setAttente(false);
+                    setCurrentPuzzleIndex(index);
+                    setupPuzzle(puzzle);
                 }
-            }, m);
+            }, m, m === 'cap' ? {
+                verbes,
+            } : undefined);
             if (batchToken.current !== token) return;
+            generationEnCours.current = false;
+            // Le joueur attendait une grille qui ne viendra pas (lot plus court) : fin du lot
+            if (attenteSuivante.current) {
+                attenteSuivante.current = false;
+                setAttente(false);
+                if (m === 'cheres' && lot.length > 0) setVoirBilan(true);
+                else startNewBatch(m);
+            }
         } catch (e) {
             if (e instanceof AucunVerbeJoue) {
                 if (batchToken.current === token) setAucunVerbe({ connecte: e.connecte });
@@ -254,6 +364,7 @@ const TrainingPage: React.FC = () => {
                 setError(e instanceof Error ? e.message : "Impossible de charger l’entraînement.");
             }
         } finally {
+            if (batchToken.current === token) generationEnCours.current = false;
             EngineWorkerClient.getInstance().setProgressListener(null);
             setProgress(null);
         }
@@ -313,9 +424,22 @@ const TrainingPage: React.FC = () => {
      *  vide - et les revisions qui revenaient plus tard ne portaient sur rien. */
     const buildWordId = (puzzle: Puzzle) => `${[...puzzle.rack].sort().join('')}--${puzzle.solution.word}`;
 
-    /** Inscrit l'exercice dans le suivi du club (mode verbes, joueur connecte). */
-    const suivreExercice = (puzzle: Puzzle, resultat: 'trouve' | 'passe' | 'solution') => {
+    /** Inscrit l'exercice dans le suivi du club (mode verbes ou lettres cheres, joueur connecte). */
+    const suivreExercice = async (puzzle: Puzzle, resultat: 'trouve' | 'passe' | 'solution') => {
         if (!puzzle.origine || !pseudo) return;
+        // Training CAP 125 : trouve, le verbe en sort ; passe ou solution vue, il reste et reviendra
+        if (puzzle.origine.source === 'cap') {
+            await challengeService.recordTrainingResult(slug, puzzle.origine.verbe, resultat === 'trouve' ? 'hit' : resultat === 'passe' ? 'pass' : 'miss');
+            return;
+        }
+        if (puzzle.origine.source.startsWith('cheres-')) {
+            await firebaseExpensiveService.recordTrainingOutcome(
+                firebaseExpensiveService.slugify(pseudo),
+                puzzle.origine.verbe,
+                { passed: resultat === 'trouve', seconds: (Date.now() - puzzleStartTime) / 1000 }
+            );
+            return;
+        }
         firebaseVerbsService.recordTrainingResult(
             firebaseVerbsService.slugify(pseudo),
             puzzle.origine.verbe,
@@ -326,28 +450,45 @@ const TrainingPage: React.FC = () => {
 
     const enregistrer = async (puzzle: Puzzle, correct: boolean, review: MoveReview | null, title: string) => {
         const responseTime = Date.now() - puzzleStartTime;
-        suivreExercice(puzzle, correct ? 'trouve' : 'solution');
+        await suivreExercice(puzzle, correct ? 'trouve' : 'solution');
         const { mastery, xp } = await recordTestResult(buildWordId(puzzle), correct, responseTime);
+        noterExercice({
+            mot: puzzle.solution.word,
+            joue: correct ? review?.verdict.word : undefined,
+            tirage: [...puzzle.rack].sort().join(''),
+            mode,
+            statut: correct ? 'trouve' : 'rate',
+            score: correct ? (review?.verdict.score ?? 0) : 0,
+            top: review?.top?.score ?? puzzle.solution.score,
+            origine: puzzle.origine?.verbe,
+        });
 
-        const m = review?.meilleur;
-        const meilleur: Collage = m
-            ? { word: puzzle.solution.word, row: m.row, col: m.col, direction: m.direction, score: m.score }
-            : puzzle.solution;
         if (correct && review?.verdict.word) {
             setMonCoup({ word: review.verdict.word, score: review.verdict.score ?? 0 });
+        }
+        if (puzzle.origine?.source.startsWith('cheres-')) {
+            setBilan(prev => [...prev, {
+                mot: correct ? (review?.verdict.word ?? puzzle.solution.word) : puzzle.solution.word,
+                statut: correct ? 'top' : 'rate',
+                score: correct ? (review?.verdict.score ?? 0) : 0,
+                top: puzzle.solution.score,
+            }]);
         }
 
         setLastResult({
             correct,
-            meilleur,
+            top: review?.top ?? null,
             title,
             playedWord: review?.verdict.word ?? '(rien)',
             expectedWord: puzzle.solution.word,
             playedScore: review?.verdict.score ?? null,
-            bestScore: review?.meilleur?.score ?? puzzle.solution.score,
+            bestScore: review?.top?.score ?? (correct ? null : puzzle.solution.score),
             wordsFormed: review?.verdict.wordsFormed ?? [],
             xp,
             mastery,
+            coup: correct && review?.verdict.word && review.verdict.direction
+                ? { word: review.verdict.word, row: review.verdict.row ?? 0, col: review.verdict.col ?? 0, direction: review.verdict.direction }
+                : puzzle.solution,
         });
 
         if (correct) {
@@ -362,7 +503,8 @@ const TrainingPage: React.FC = () => {
 
     const checkAnswer = async () => {
         const puzzle = puzzles[currentPuzzleIndex];
-        if (!puzzle || feedback === 'checking' || revealSolution) return;
+        if (!puzzle || resolvingPuzzle.current || feedback === 'checking' || revealSolution) return;
+        resolvingPuzzle.current = true;
 
         setFeedback('checking');
         effacerRefus();
@@ -372,10 +514,12 @@ const TrainingPage: React.FC = () => {
             review = await EngineWorkerClient.getInstance().checkMove(
                 puzzle.boardConfig.initialTiles,
                 placedTiles.map(t => ({ row: t.row, col: t.col, char: t.char })),
-                puzzle.solution.word,
-                puzzle.rack
+                puzzle.rack,
+                puzzle.origine?.source === 'cap' ? puzzle.origine.verbe : undefined,
+                mode === 'cheres'
             );
         } catch (e) {
+            resolvingPuzzle.current = false;
             setFeedback('refused');
             setRefusal(e instanceof Error ? e.message : "Le moteur n’a pas pu vérifier ce coup.");
             return;
@@ -387,6 +531,7 @@ const TrainingPage: React.FC = () => {
         // l'arbitre refuse. On le dit, et le joueur corrige - sans que la
         // repetition espacee enregistre un echec de memoire qui n'en est pas un.
         if (!verdict.legal) {
+            resolvingPuzzle.current = false;
             setFeedback('refused');
             setRefusal(verdict.reason ?? "Ce coup n’est pas jouable.");
             return;
@@ -396,40 +541,68 @@ const TrainingPage: React.FC = () => {
         const played = (verdict.word ?? '').toUpperCase();
         const scrabble = verdict.tilesUsed === puzzle.rack.length;
 
-        // L'exercice est de poser un SCRABBLE : les sept jetons du chevalet. Un
-        // mot de sept lettres joue a travers une lettre du plateau n'en consomme
-        // que six - c'est un coup legal, mais pas celui qu'on demande, et il
-        // laisse la prime de 50 sur la table.
-        //
-        // Ce coup-la est traite comme un coup illegal : refuse avec sa raison,
-        // sans rien inscrire dans la repetition espacee. Le joueur a trouve un
-        // mot, il n'a pas trouve LE scrabble - ce n'est pas un echec de memoire,
-        // et l'enregistrer comme tel fausserait le calendrier de revision.
-        if (!scrabble) {
+        if (mode === 'cheres') {
+            const isTop = (verdict.score ?? 0) >= puzzle.solution.score;
+            const isTarget = played === expected;
+            if (!isTarget && !isTop) {
+                resolvingPuzzle.current = false;
+                setFeedback('refused');
+                setRefusal(`${played} est jouable (${verdict.score} pts), mais ce n’est pas le top (${puzzle.solution.score} pts). Trouve le meilleur coup avec ta lettre chère !`);
+                return;
+            }
+        } else if (!scrabble) {
+            resolvingPuzzle.current = false;
             const restants = puzzle.rack.length - verdict.tilesUsed;
             setFeedback('refused');
-            setRefusal(
-                `${played} est jouable (${verdict.score} pts), mais ce n'est pas un scrabble : ` +
+            setRefusal(mode === 'cap'
+                ? `Pose toutes les lettres du chevalet pour retrouver la conjugaison attendue. Il reste ${restants} jeton${restants > 1 ? 's' : ''}.`
+                : `${played} est jouable (${verdict.score} pts), mais ce n'est pas un scrabble : ` +
                 `${restants} jeton${restants > 1 ? 's' : ''} reste${restants > 1 ? 'nt' : ''} au chevalet. ` +
                 `Un scrabble pose les sept et rapporte la prime de 50.`
             );
             return;
         }
 
-        if (played === expected) {
-            await enregistrer(puzzle, true, review, 'Scrabble !');
+        if (mode === 'longs' && played.length < 8) {
+            resolvingPuzzle.current = false;
+            setFeedback('alternative');
+            setRefusal(`${played} est un scrabble de 7 lettres (${verdict.score} pts). Cherche encore : il y a un mot de ${expected.length} lettres en t’appuyant sur la grille.`);
             return;
         }
 
-        // Sept jetons poses, autre mot valide : c'est un autre scrabble du meme
-        // tirage, la competence visee est exactement la meme.
-        await enregistrer(puzzle, true, review, 'Autre scrabble accepté');
+        const targetFound = played === expected || review.matchesVerb;
+        if (!targetFound && puzzle.origine?.source === 'cap') {
+            resolvingPuzzle.current = false;
+            setFeedback('alternative');
+            const top = verdict.score === review.top?.score ? ' C’est le meilleur scrabble de la grille.' : '';
+            setRefusal(`${played} est bien jouable (${verdict.score} pts).${top} Pour valider la carte CAP, place une conjugaison de ${puzzle.origine.verbe}.`);
+            return;
+        }
+
+        const title = mode === 'cheres' ? 'Mot à lettre chère trouvé !'
+            : puzzle.rack.length !== 7 ? 'Conjugaison trouvée !'
+            : targetFound ? 'Scrabble !' : 'Autre scrabble accepté';
+        try {
+            await enregistrer(puzzle, true, review, title);
+        } catch (error) {
+            console.warn('Training result could not be saved:', error);
+            resolvingPuzzle.current = false;
+            setFeedback('refused');
+            setRefusal('Résultat non enregistré. Vérifie ta connexion puis valide à nouveau ton coup.');
+        }
     };
 
     const abandonner = async () => {
         const puzzle = puzzles[currentPuzzleIndex];
-        if (!puzzle || revealSolution) return;
-        await enregistrer(puzzle, false, null, 'Solution révélée');
+        if (!puzzle || resolvingPuzzle.current || revealSolution) return;
+        resolvingPuzzle.current = true;
+        try {
+            await enregistrer(puzzle, false, null, 'Solution révélée');
+        } catch {
+            resolvingPuzzle.current = false;
+            setFeedback('refused');
+            setRefusal('Résultat non enregistré. Vérifie ta connexion puis réessaie.');
+        }
     };
 
     /**
@@ -437,12 +610,34 @@ const TrainingPage: React.FC = () => {
      * espacee le reproposera, le suivi du club le range parmi les durs), mais
      * le tirage reste a trouver un autre jour.
      */
-    const passer = () => {
+    const passer = async () => {
         const puzzle = puzzles[currentPuzzleIndex];
-        if (!puzzle || revealSolution || feedback === 'checking') return;
-        suivreExercice(puzzle, 'passe');
+        if (!puzzle || resolvingPuzzle.current || revealSolution || feedback === 'checking') return;
+        resolvingPuzzle.current = true;
+        try {
+            await suivreExercice(puzzle, 'passe');
+        } catch {
+            resolvingPuzzle.current = false;
+            setFeedback('refused');
+            setRefusal('Passage non enregistré. Vérifie ta connexion puis réessaie.');
+            return;
+        }
         void recordTestResult(buildWordId(puzzle), false, Date.now() - puzzleStartTime);
-        setAnnonce('Passé sans voir la réponse : ce tirage reviendra plus tard.');
+        noterExercice({
+            mot: puzzle.solution.word,
+            tirage: [...puzzle.rack].sort().join(''),
+            mode,
+            statut: 'passe',
+            score: 0,
+            top: puzzle.solution.score,
+            origine: puzzle.origine?.verbe,
+        });
+        if (puzzle.origine?.source.startsWith('cheres-')) {
+            setBilan(prev => [...prev, { mot: puzzle.solution.word, statut: 'passe', score: 0, top: puzzle.solution.score }]);
+        }
+        setAnnonce(puzzle.origine?.source === 'cap'
+            ? 'Passé : ce verbe reste dans ton training CAP et reviendra.'
+            : 'Passé sans voir la réponse : ce tirage reviendra plus tard.');
         if (annonceTimer.current) clearTimeout(annonceTimer.current);
         annonceTimer.current = setTimeout(() => setAnnonce(null), 2600);
         nextPuzzle();
@@ -450,8 +645,8 @@ const TrainingPage: React.FC = () => {
 
     /** Apres une reussite : fermer la fenetre et montrer le meilleur scrabble sur le plateau. */
     const voirLeMeilleur = () => {
-        if (!lastResult) return;
-        setCorrection(lastResult.meilleur);
+        if (!lastResult?.top) return;
+        setCorrection(lastResult.top);
         setShowXPFeedback(false);
         setLastResult(null);
         setVoirMonCoup(false);
@@ -480,6 +675,13 @@ const TrainingPage: React.FC = () => {
             const nextIndex = currentPuzzleIndex + 1;
             setCurrentPuzzleIndex(nextIndex);
             setupPuzzle(puzzles[nextIndex]);
+        } else if (generationEnCours.current) {
+            // La grille suivante se calcule encore : on l'attend au lieu de jeter
+            // le lot en cours pour en recommencer un (ce qui arrivait avant).
+            attenteSuivante.current = true;
+            setAttente(true);
+        } else if (mode === 'cheres') {
+            setVoirBilan(true);
         } else {
             startNewBatch();
         }
@@ -497,6 +699,23 @@ const TrainingPage: React.FC = () => {
             char,
         })).filter(t => !occupees.has(`${t.row},${t.col}`));
     }, [revealSolution, currentPuzzle, correction, voirMonCoup]);
+
+    /**
+     * Ce que vaut le coup en cours de pose, affiche sur sa derniere lettre. Le
+     * calcul ne lit pas le lexique : il donne les points, pas la validite du
+     * mot (ce serait souffler la reponse).
+     */
+    const apercu = useMemo(() => {
+        if (revealSolution || !currentPuzzle || placedTiles.length === 0) return undefined;
+        const v = MoveChecker.preview(currentPuzzle.boardConfig.initialTiles, placedTiles);
+        if (!v.legal || !v.word || v.row === undefined || v.col === undefined || v.score === undefined) return undefined;
+        const fin = v.word.length - 1;
+        return {
+            row: v.row + (v.direction === 'V' ? fin : 0),
+            col: v.col + (v.direction === 'H' ? fin : 0),
+            score: v.score,
+        };
+    }, [revealSolution, currentPuzzle, placedTiles]);
 
     // Loupe : on recentre la vue sur les jetons du plateau, la ou se joue le coup
     useLayoutEffect(() => {
@@ -536,8 +755,65 @@ const TrainingPage: React.FC = () => {
         return () => window.removeEventListener('keydown', onKey);
     });
 
+    const boutonsMode = (
+        <div role="tablist" aria-label="Mode d'entraînement" className="flex bg-slate-100 rounded-full p-0.5 text-xs font-bold shrink-0">
+            {(cap.member && !isChallengeOver
+                ? [['cap', 'CAP 125'], ['verbes', 'Verbes'], ['cheres', 'Lettres chères'], ['libre', '7 lettres'], ['longs', '8 et +']] as const
+                : [['verbes', 'Verbes'], ['cheres', 'Lettres chères'], ['libre', '7 lettres'], ['longs', '8 et +']] as const
+            ).map(([m, label]) => (
+                <button
+                    key={m}
+                    role="tab"
+                    data-testid={`training-mode-${m}`}
+                    aria-selected={mode === m}
+                    onClick={() => changerMode(m)}
+                    className={clsx(
+                        'px-2.5 sm:px-3 py-1 rounded-full transition-colors whitespace-nowrap inline-flex items-center gap-1',
+                        mode === m
+                            ? m === 'cap'
+                                ? 'bg-cyan-600 text-white shadow-sm'
+                                : m === 'cheres'
+                                    ? 'bg-purple-600 text-white shadow-sm'
+                                    : 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-500 hover:text-slate-700'
+                    )}
+                >
+                    {m === 'cheres' && <Gem className={clsx('w-3 h-3', mode === m ? 'text-purple-200' : 'text-purple-500')} />}
+                    {COURT[m] ? <><span className="sm:hidden">{COURT[m]}</span><span className="hidden sm:inline">{label}</span></> : label}
+                    {m === 'cap' && mode !== 'cap' && <TrainingBubble count={cap.summary.pending} />}
+                </button>
+            ))}
+        </div>
+    );
+
+    const introOverlay = mode === 'cheres' && introCheres ? (
+        <CheresIntro connecte={!!pseudo} onStart={() => { marquerIntroCheresVue(); setIntroCheres(false); }} />
+    ) : null;
+
+    const renderState = (content: React.ReactNode) => (
+        <div className="h-full min-h-0 flex flex-col bg-slate-50">
+            {introOverlay}
+            {voirMots && <MotsRevises onClose={() => setVoirMots(false)} />}
+            {(mode === 'cheres' && voirBilan) && <div className="shrink-0 flex items-center gap-2 border-b border-slate-200 bg-white px-3 h-11">
+                <h1 className="hidden lg:block text-lg font-bold text-slate-800 mr-1">Entraînement</h1>
+                {boutonsMode}
+                <button onClick={() => setVoirMots(true)} title="Mes mots révisés" aria-label="Mes mots révisés"
+                    className="ml-auto p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors">
+                    <BookOpenCheck className="w-[18px] h-[18px]" />
+                </button>
+            </div>}
+            {cap.member && !isChallengeOver && !(mode === 'cheres' && voirBilan) && <div data-testid="training-access" className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2">
+                {boutonsMode}
+                <Link to="/verbs?vue=training" className="shrink-0 inline-flex items-center gap-1 text-xs font-bold text-cyan-700">
+                    <Layers className="h-3.5 w-3.5" />Mes cartes
+                </Link>
+            </div>}
+            <div className="min-h-0 flex-1">{content}</div>
+        </div>
+    );
+
     if (aucunVerbe) {
-        return (
+        return renderState(
             <div className="h-full flex flex-col items-center justify-center gap-4 px-6 text-center">
                 <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
                     <LogIn className="w-6 h-6" />
@@ -570,8 +846,73 @@ const TrainingPage: React.FC = () => {
         );
     }
 
+    if (mode === 'cap' && capClosed) {
+        if (isChallengeOver) {
+            return (
+                <div className="h-full flex items-center justify-center">
+                    <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
+                </div>
+            );
+        }
+        const beforeStart = challengeService.now() < CHALLENGE_START_MS;
+        return renderState(
+            <div data-testid="training-cap-closed" className="h-full flex flex-col items-center justify-center gap-4 px-6 text-center">
+                <Dumbbell className="h-10 w-10 text-cyan-600" />
+                <h2 className="text-lg font-bold text-slate-800">{beforeStart ? 'Le training s’ouvre au départ du défi.' : 'Les validations de lots sont closes.'}</h2>
+                <p className="max-w-sm text-sm text-slate-500">{beforeStart ? 'Tes verbes ratés au CAP arriveront ici pendant le défi.' : 'Pour continuer le training CAP après les dix jours, il fallait valider les 125 lots dans le délai. Tes cartes et les gains de tes paliers restent conservés.'}</p>
+                <Link to="/verbs?vue=training" className="rounded-xl bg-cyan-600 px-4 py-2.5 text-sm font-bold text-white">Voir mes cartes et mes gains</Link>
+            </div>
+        );
+    }
+
+    if (mode === 'cap' && capVide) {
+        const boucle = !!cap.me?.finishedAt;
+        return renderState(
+            <div className="h-full flex flex-col items-center justify-center gap-4 px-6 text-center" data-testid="training-cap-vide">
+                <div className="w-14 h-14 rounded-2xl bg-cyan-50 text-cyan-600 flex items-center justify-center">
+                    <Trophy className="w-7 h-7" />
+                </div>
+                <div className="max-w-sm space-y-1.5">
+                    <h2 className="text-lg font-bold text-slate-800">
+                        {cap.summary.total === 0 ? 'Aucun verbe raté au CAP pour l’instant' : boucle ? 'Training CAP vidé : défi bouclé !' : 'Training CAP vidé. Bravo !'}
+                    </h2>
+                    <p className="text-sm text-slate-500 leading-relaxed">
+                        {cap.summary.total === 0
+                            ? 'Tes verbes ratés au CAP ayant une conjugaison de sept lettres arrivent ici, cachés dans des scrabbles.'
+                            : boucle ? 'Tes 125 lots et ton training sont terminés.' : 'Rien à rattraper à la fin. Les prochains ratés de tes lots arriveront ici.'}
+                    </p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2 w-full max-w-xs sm:max-w-sm">
+                    <Link to="/verbs" className="flex-1 px-4 py-2.5 rounded-xl bg-cyan-600 text-white font-bold text-sm hover:bg-cyan-700 transition-colors">
+                        Retour au CAP 125
+                    </Link>
+                    <button onClick={() => changerMode('verbes')} className="flex-1 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-sm hover:bg-slate-50 transition-colors">
+                        Verbes du club
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    if (error && mode === 'cap') {
+        return renderState(
+            <div className="h-full flex flex-col items-center justify-center gap-4 px-6 text-center" data-testid="training-cap-erreur">
+                <div className="w-12 h-12 rounded-2xl bg-cyan-50 text-cyan-600 flex items-center justify-center"><Dumbbell className="w-6 h-6" /></div>
+                <p className="max-w-sm text-sm text-slate-600 leading-relaxed">{error}</p>
+                <div className="flex flex-col sm:flex-row gap-2 w-full max-w-xs sm:max-w-sm">
+                    <Link to="/verbs?vue=training" className="flex-1 px-4 py-2.5 rounded-xl bg-cyan-600 text-white font-bold text-sm hover:bg-cyan-700 transition-colors">
+                        Voir mes cartes
+                    </Link>
+                    <button onClick={() => startNewBatch()} className="flex-1 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-sm hover:bg-slate-50 transition-colors">
+                        Réessayer
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
     if (error) {
-        return (
+        return renderState(
             <div className="h-full flex flex-col items-center justify-center gap-4 text-slate-500">
                 <div className="text-red-500 font-bold text-lg">Oups!</div>
                 <p className="text-center px-4">{error}</p>
@@ -585,6 +926,10 @@ const TrainingPage: React.FC = () => {
         );
     }
 
+    if (mode === 'cheres' && voirBilan) {
+        return renderState(<CheresBilan lignes={bilan} connecte={!!pseudo} onRejouer={() => startNewBatch('cheres')} />);
+    }
+
     if (!currentPuzzle) {
         // Le lexique pese 236 Ko : quelques secondes suffisent desormais. La
         // barre reste utile sur une connexion lente - et `received` peut
@@ -593,7 +938,7 @@ const TrainingPage: React.FC = () => {
             ? Math.min(100, Math.round((progress.received / progress.total) * 100))
             : null;
 
-        return (
+        return renderState(
             <div className="h-full flex flex-col items-center justify-center gap-3 px-8 text-slate-500">
                 <div className="w-full max-w-xs">
                     <div className="h-1.5 bg-slate-200 rounded-full overflow-hidden">
@@ -620,25 +965,6 @@ const TrainingPage: React.FC = () => {
 
     const origine = currentPuzzle.origine;
 
-    const boutonsMode = (
-        <div role="tablist" aria-label="Mode d'entraînement" className="flex bg-slate-100 rounded-full p-0.5 text-xs font-bold shrink-0">
-            {([['verbes', 'Verbes du club'], ['libre', 'Libres']] as const).map(([m, label]) => (
-                <button
-                    key={m}
-                    role="tab"
-                    aria-selected={mode === m}
-                    onClick={() => changerMode(m)}
-                    className={clsx(
-                        'px-3 py-1 rounded-full transition-colors whitespace-nowrap',
-                        mode === m ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-                    )}
-                >
-                    {label}
-                </button>
-            ))}
-        </div>
-    );
-
     const iconeHeader = 'p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors';
     const boutonRond = 'w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-full flex items-center justify-center transition-all';
 
@@ -648,6 +974,8 @@ const TrainingPage: React.FC = () => {
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
         >
+            {introOverlay}
+            {voirMots && <MotsRevises onClose={() => setVoirMots(false)} />}
             {/* En-tete */}
             <div className="bg-white/80 backdrop-blur-sm border-b border-slate-200/60 pl-3 pr-1.5 sm:px-4 h-11 flex justify-between items-center gap-2 z-30 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
@@ -680,6 +1008,15 @@ const TrainingPage: React.FC = () => {
                             <span className="font-bold text-sm">{userProgress.totalXP}</span>
                         </div>
                     )}
+                    <button
+                        onClick={() => setVoirMots(true)}
+                        data-testid="training-mes-mots"
+                        title="Mes mots révisés"
+                        aria-label="Mes mots révisés"
+                        className={iconeHeader}
+                    >
+                        <BookOpenCheck className="w-[18px] h-[18px]" />
+                    </button>
                     {zoomUtile && (
                         <button
                             onClick={basculerZoom}
@@ -707,31 +1044,70 @@ const TrainingPage: React.FC = () => {
                 </div>
             </div>
 
+            {mode === 'cap' && (
+                <div data-testid="training-cap-strip" className="shrink-0 bg-slate-950 text-white px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
+                    <p className="flex items-center gap-1.5 min-w-0 truncate">
+                        <Dumbbell className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                        <span className="font-bold text-cyan-200">Training CAP 125</span>
+                        <span className="tabular-nums"><strong data-testid="training-cap-pending">{cap.summary.pending}</strong> à retrouver</span>
+                        <span className="hidden sm:inline text-slate-400 tabular-nums">· {cap.summary.cleared}/{cap.summary.total} retrouvés{cap.summary.reviews > 0 ? ` · réussite ${Math.round(cap.summary.hits / cap.summary.reviews * 100)} %` : ''}</span>
+                    </p>
+                    <div className="flex items-center gap-2 shrink-0">
+                        <Link to="/verbs?vue=training" className="inline-flex items-center gap-1 font-bold text-cyan-200 hover:underline"><Layers className="w-3.5 h-3.5" />Mes cartes</Link>
+                    </div>
+                </div>
+            )}
+
+            {!revealSolution && origine?.source === 'cap' && (
+                <p data-testid="training-cap-objective" className="shrink-0 px-3 py-1 text-center text-xs text-slate-600">
+                    Conjugue <strong className="font-mono text-slate-900">{origine.verbe}</strong> et pose tous les jetons.
+                </p>
+            )}
+            {mode === 'longs' && (
+                <p data-testid="training-longs-objective" className="shrink-0 bg-emerald-700 px-3 py-1.5 text-center text-xs text-white">
+                    Mot de <strong>{currentPuzzle.solution.word.length} lettres</strong> à trouver avec l’appui de la grille.
+                </p>
+            )}
+            {mode === 'cheres' && (() => {
+                const cheres = [...new Set(currentPuzzle.rack.filter(c => LETTRES_CHERES.has(c)))];
+                const tops = bilan.filter(l => l.statut === 'top');
+                return (
+                    <div data-testid="training-cheres-objective" className="shrink-0 px-3 py-1.5 flex items-center justify-between gap-2 text-xs bg-gradient-to-r from-purple-700 to-fuchsia-600 text-white">
+                        <p className="flex items-center gap-1.5 min-w-0">
+                            <Gem className="w-3.5 h-3.5 shrink-0 text-purple-200" />
+                            <span className="truncate">
+                                {revealSolution ? 'Top de la grille' : 'Top à trouver'}{' '}
+                                <strong data-testid="training-cheres-top" className="text-sm tabular-nums">{currentPuzzle.solution.score} pts</strong>
+                                {cheres.length > 0 && <> avec {cheres.map((c, i) => (
+                                    <React.Fragment key={c}>{i > 0 && ' ou '}<strong className="inline-flex items-center justify-center w-5 h-5 rounded bg-amber-50 text-purple-800 font-mono font-black align-middle">{c}</strong></React.Fragment>
+                                ))}</>}
+                            </span>
+                        </p>
+                        <p className="shrink-0 tabular-nums text-purple-100" title="Tops trouvés dans ce lot">
+                            <Trophy className="inline w-3.5 h-3.5 -mt-0.5 mr-0.5" />
+                            {tops.length}/{puzzles.length > 5 ? puzzles.length : 5}
+                            {tops.length > 0 && <span className="hidden sm:inline"> · {tops.reduce((a, l) => a + l.score, 0)} pts</span>}
+                        </p>
+                    </div>
+                );
+            })()}
+            {!revealSolution && mode === 'verbes' && <p className="sr-only">Trouve et place une conjugaison de sept lettres avec tous les jetons du chevalet.</p>}
+
             {/* Consigne, sur une ligne. En jeu : ce qu'on cherche, sans dire lequel.
                 Apres coup : le collage montre, et de quel verbe il vient. */}
-            {(revealSolution || (mode === 'verbes' && origine)) && (
-                <div className="shrink-0 px-3 pt-1.5 flex items-center justify-center gap-2 text-[11px] sm:text-xs text-slate-500 leading-4 min-w-0">
+            {revealSolution && (
+                <div data-testid="training-context" className="shrink-0 px-3 pt-1.5 flex items-center justify-center gap-2 text-[11px] sm:text-xs text-slate-500 leading-4 min-w-0">
                     <p className="truncate">
-                        {revealSolution ? (
-                            voirMonCoup && monCoup ? (
-                                <>Ton coup : <strong className="text-slate-800">{monCoup.word}</strong> · {monCoup.score} pts</>
-                            ) : (
-                                <>
-                                    Meilleur scrabble : <strong className="text-slate-800">{(correction ?? currentPuzzle.solution).word}</strong>
-                                    {' '}· {(correction ?? currentPuzzle.solution).score} pts
-                                    {origine && <> · de <strong className="text-slate-800">{origine.verbe}</strong></>}
-                                </>
-                            )
-                        ) : origine ? (
+                        {voirMonCoup && monCoup ? (
+                            <>Ton coup · <strong className="text-slate-800">{monCoup.word}</strong> · {monCoup.score} pts</>
+                        ) : (
                             <>
-                                Une <strong className="text-slate-700">conjugaison</strong> d'un verbe{' '}
-                                {origine.source === 'perso' ? 'qui t’a résisté'
-                                    : origine.source === 'club' ? 'qui résiste au club'
-                                        : origine.source === 'lent' ? 'long à trouver'
-                                            : 'de tes lots'}{' '}
-                                se cache ici
+                                {correction ? (mode === 'cheres' ? 'Top de la grille' : 'Meilleur scrabble de la grille') : 'Solution de l’exercice'}
+                                {' '}· <strong className="text-slate-800">{(correction ?? currentPuzzle.solution).word}</strong>
+                                {' '}· {(correction ?? currentPuzzle.solution).score} pts
+                                {origine && !correction && !origine.source.startsWith('cheres-') && <> · de <strong className="text-slate-800">{origine.verbe}</strong></>}
                             </>
-                        ) : null}
+                        )}
                     </p>
                     {revealSolution && monCoup && (
                         <button
@@ -757,6 +1133,7 @@ const TrainingPage: React.FC = () => {
                                 initialTiles={currentPuzzle.boardConfig.initialTiles}
                                 placedTiles={revealSolution && !voirMonCoup ? [] : placedTiles}
                                 solutionTiles={solutionTiles}
+                                scoreBadge={apercu}
                                 onCellClick={handleBoardClick}
                                 onTilePlace={handleTilePlace}
                                 onTileRemove={handleTileRemove}
@@ -767,6 +1144,12 @@ const TrainingPage: React.FC = () => {
                     </div>
                 </div>
 
+                {attente && (
+                    <div role="status" className="absolute left-1/2 -translate-x-1/2 top-2 z-20 max-w-[92%] px-3 py-1.5 rounded-full
+                                    bg-slate-900/85 text-white text-xs font-medium shadow-lg text-center inline-flex items-center gap-1.5">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Grille suivante en préparation…
+                    </div>
+                )}
                 {annonce && (
                     <div role="status" className="absolute left-1/2 -translate-x-1/2 top-2 z-20 max-w-[92%] px-3 py-1.5 rounded-full
                                     bg-slate-900/85 text-white text-xs font-medium shadow-lg text-center">
@@ -774,13 +1157,20 @@ const TrainingPage: React.FC = () => {
                     </div>
                 )}
 
-                {/* Refus de l'arbitre : par-dessus le bas du plateau, sans pousser la mise en page */}
                 {refusal && (
-                    <div role="alert" className="absolute left-2 right-2 bottom-2 z-20 mx-auto max-w-xl flex items-start gap-2 text-amber-950
-                                    bg-amber-50/95 backdrop-blur border border-amber-300 shadow-lg rounded-xl px-3 py-2 text-xs leading-snug">
-                        <AlertTriangle className="w-4 h-4 shrink-0 mt-px text-amber-600" />
+                    <div
+                        role={feedback === 'alternative' ? 'status' : 'alert'}
+                        className={clsx(
+                            'absolute left-2 right-2 bottom-2 z-20 mx-auto max-w-xl flex items-start gap-2 backdrop-blur border shadow-lg rounded-xl px-3 py-2 text-xs leading-snug',
+                            feedback === 'alternative' ? 'bg-emerald-50/95 border-emerald-300 text-emerald-900'
+                                : 'bg-amber-50/95 border-amber-300 text-amber-950',
+                        )}
+                    >
+                        {feedback === 'alternative'
+                            ? <Check className="w-4 h-4 shrink-0 mt-px text-emerald-600" />
+                            : <AlertTriangle className="w-4 h-4 shrink-0 mt-px text-amber-600" />}
                         <span className="flex-1">{refusal}</span>
-                        <button onClick={() => setRefusal(null)} aria-label="Fermer" className="-m-1 p-1 text-amber-700/70 hover:text-amber-900">
+                        <button onClick={() => setRefusal(null)} aria-label="Fermer" className="-m-1 p-1 opacity-70 hover:opacity-100">
                             <X className="w-3.5 h-3.5" />
                         </button>
                     </div>
@@ -820,6 +1210,7 @@ const TrainingPage: React.FC = () => {
                             onTileTouchStart={handleTouchStart}
                             onDropOnSlot={handleRackDrop}
                             enMain={dragState.draggedTile?.rackId ?? null}
+                            precieuses={mode === 'cheres' ? LETTRES_CHERES : undefined}
                         />
                     </div>
 
@@ -875,14 +1266,12 @@ const TrainingPage: React.FC = () => {
                         : 'Voir le coup sur le plateau'}
                     details={
                         <div className="space-y-3 text-sm">
-                            {/* Le score : un seul chiffre quand le coup joué est le meilleur */}
-                            {lastResult.playedScore !== null && lastResult.bestScore !== null
-                                && lastResult.playedScore >= lastResult.bestScore ? (
+                            {lastResult.top && lastResult.playedScore === lastResult.top.score ? (
                                 <div className="flex items-end justify-between">
                                     <div>
                                         <p className="text-slate-500">Ton coup</p>
                                         <p className="flex items-center gap-1 text-xs font-semibold text-emerald-600">
-                                            <Check className="w-3.5 h-3.5" strokeWidth={3} /> Le meilleur possible
+                                            <Check className="w-3.5 h-3.5" strokeWidth={3} /> {mode === 'cheres' ? 'Top de la grille' : 'Meilleur scrabble de la grille'}
                                         </p>
                                     </div>
                                     <span className="text-2xl font-bold text-slate-900">
@@ -899,7 +1288,7 @@ const TrainingPage: React.FC = () => {
                                     )}
                                     {lastResult.bestScore !== null && (
                                         <div className="flex items-center justify-between">
-                                            <span className="text-slate-500">Meilleur scrabble possible</span>
+                                            <span className="text-slate-500">{mode === 'cheres' ? 'Top de la grille' : lastResult.top ? 'Meilleur scrabble de la grille' : 'Score de la solution'}</span>
                                             <span className="font-bold text-slate-900">{lastResult.bestScore} pts</span>
                                         </div>
                                     )}
@@ -916,9 +1305,28 @@ const TrainingPage: React.FC = () => {
                             {origine && (
                                 <div className="rounded-xl bg-slate-50 px-3 py-2.5 text-xs">
                                     <p className="text-slate-700">
-                                        <strong className="font-mono">{lastResult.expectedWord}</strong> vient de <strong className="font-mono">{origine.verbe}</strong>
+                                        {origine.source.startsWith('cheres-') ? (
+                                            <>
+                                                <strong className="font-mono text-purple-700">{lastResult.expectedWord}</strong> · Mot à lettre chère
+                                                {(() => {
+                                                    const lecon = leconDuTop(currentPuzzle.boardConfig.initialTiles, lastResult.coup);
+                                                    return lecon && <span data-testid="training-cheres-lecon" className="block mt-1 text-purple-800 font-medium">{lecon}</span>;
+                                                })()}
+                                            </>
+                                        ) : (
+                                            <>
+                                                <strong className="font-mono">{lastResult.correct && origine.source === 'cap' ? lastResult.playedWord : lastResult.expectedWord}</strong> vient de <strong className="font-mono">{origine.verbe}</strong>
+                                            </>
+                                        )}
                                     </p>
                                     <p className="mt-0.5 text-slate-400">{origine.raison}</p>
+                                    {origine.source === 'cap' && (
+                                        <p data-testid="training-cap-verdict" className={clsx('mt-1.5 font-semibold', lastResult.correct ? 'text-emerald-700' : 'text-cyan-800')}>
+                                            {lastResult.correct
+                                                ? `${origine.verbe} sort de ton training CAP.`
+                                                : `${origine.verbe} reste dans ton training CAP : il reviendra.`}
+                                        </p>
+                                    )}
                                 </div>
                             )}
                             {mode === 'verbes' && !pseudo && (
@@ -926,11 +1334,16 @@ const TrainingPage: React.FC = () => {
                                     Connecte-toi dans Verbes Club : l'entraînement visera tes propres ratés.
                                 </p>
                             )}
+                            {mode === 'cheres' && !pseudo && (
+                                <p className="text-xs text-slate-400">
+                                    Connecte-toi dans Lettres Chères pour cibler tes lots et tes Bêtes Noires.
+                                </p>
+                            )}
                         </div>
                     }
                     onContinue={handleContinueAfterFeedback}
-                    secondaryAction={lastResult.correct && lastResult.playedScore !== null && lastResult.meilleur.score > lastResult.playedScore
-                        ? { label: `Voir le meilleur scrabble (${lastResult.meilleur.score} pts)`, onClick: voirLeMeilleur }
+                    secondaryAction={lastResult.top && lastResult.playedScore !== null && lastResult.top.score > lastResult.playedScore
+                        ? { label: mode === 'cheres' ? `Voir le top (${lastResult.top.score} pts)` : `Voir le meilleur scrabble (${lastResult.top.score} pts)`, onClick: voirLeMeilleur }
                         : undefined}
                 />
             )}

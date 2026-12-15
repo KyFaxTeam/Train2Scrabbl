@@ -62,13 +62,14 @@ const ArenaPage: React.FC = () => {
         init();
     }, []);
 
-    // Load entries when world is selected
+    // Load entries when world is selected, et a la fin du chargement : un lien direct
+    // (?world=...) choisit le monde avant que le dictionnaire soit la.
     useEffect(() => {
         if (selectedWorld && isArenaInitialized()) {
             const worldEntries = getEntriesByWorld(selectedWorld);
             setEntries(worldEntries);
         }
-    }, [selectedWorld]);
+    }, [selectedWorld, loading]);
 
     const handleSelectWorld = (world: WorldType) => {
         setSelectedWorld(world);

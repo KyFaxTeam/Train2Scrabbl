@@ -1,5 +1,5 @@
 import type { SituationEntrainement } from './models/Situation';
-import type { MoveVerdict, PlacedTile, Placement } from './services/MoveChecker';
+import type { MoveVerdict, PlacedTile, ScoredPlacement } from './services/MoveChecker';
 
 export interface InitProgress {
     step: string;
@@ -9,8 +9,8 @@ export interface InitProgress {
 
 export interface MoveReview {
     verdict: MoveVerdict;
-    /** Le meilleur scrabble du mot attendu, pour situer le coup joue. */
-    meilleur: Placement | null;
+    top: ScoredPlacement | null;
+    matchesVerb: boolean;
 }
 
 /**
@@ -101,7 +101,7 @@ export class EngineWorkerClient {
             return;
         }
 
-        if (type === 'GENERATE_SUCCESS' || type === 'CHECK_SUCCESS' || type === 'TARGETS_SUCCESS' || type === 'ERROR') {
+        if (type === 'GENERATE_SUCCESS' || type === 'CHECK_SUCCESS' || type === 'TARGETS_SUCCESS' || type === 'WORDS_SUCCESS' || type === 'ERROR') {
             const key = callId?.toString();
             if (key === undefined) return;
             const entry = this.resolvers.get(key);
@@ -146,11 +146,13 @@ export class EngineWorkerClient {
     public async generateNaturalFlow(
         targetWord: string,
         pool: string[],
-        difficulty = 8
+        difficulty = 8,
+        /** Mot deja pose sur la grille, que `targetWord` rallonge (PLACE -> REMPLACEMENT). */
+        base?: string
     ): Promise<{ result: SituationEntrainement | null, timeMs: number }> {
         return this.call<SituationEntrainement | null>(
             'GENERATE_NATURAL_FLOW',
-            { targetWord, pool, difficulty },
+            { targetWord, pool, difficulty, base },
             GENERATE_TIMEOUT_MS,
             `Generation de ${targetWord}`
         );
@@ -178,6 +180,22 @@ export class EngineWorkerClient {
         return result;
     }
 
+    /** Pour chaque tirage de 7 lettres triees : ce que donne chaque huitieme lettre. */
+    public async extensions(tirages: string[]): Promise<Record<string, { lettre: string; mots: string[] }[]>> {
+        const { result } = await this.call<Record<string, { lettre: string; mots: string[] }[]>>(
+            'EXTENSIONS', { tirages }, CHECK_TIMEOUT_MS, 'Extensions des tirages'
+        );
+        return result;
+    }
+
+    /** Dictionary membership without confusing a valid word with an expected infinitive. */
+    public async lookupWords(words: string[]): Promise<boolean[]> {
+        const { result } = await this.call<boolean[]>(
+            'LOOKUP_WORDS', { words }, CHECK_TIMEOUT_MS, 'Verification du mot'
+        );
+        return result;
+    }
+
     /**
      * Soumet le coup du joueur a l'arbitre du moteur : alignement, contiguite,
      * raccordement au plateau, mots formes, score. Le lexique vit dans le
@@ -186,12 +204,13 @@ export class EngineWorkerClient {
     public async checkMove(
         initialTiles: PlacedTile[],
         placedTiles: PlacedTile[],
-        expectedWord: string,
-        rack: string[]
+        rack: string[],
+        targetVerb?: string,
+        anyMoveTop = false
     ): Promise<MoveReview> {
         const { result } = await this.call<MoveReview>(
             'CHECK_MOVE',
-            { initialTiles, placedTiles, expectedWord, rack },
+            { initialTiles, placedTiles, rack, targetVerb, anyMoveTop },
             CHECK_TIMEOUT_MS,
             'Verification du coup'
         );

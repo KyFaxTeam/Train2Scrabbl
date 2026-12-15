@@ -18,17 +18,7 @@ export class ScoreCalculator {
     }
 
     simulateMoveScore(move: Move): number {
-        // Sauvegarde l'état
-        const tempMultipliers = new Set(this.board.used_multipliers);
-        const tempGrid = this.board.grid.map(row => [...row]);
-
-        try {
-            return this.calculateMoveScore(move);
-        } finally {
-            // Restaure l'état
-            this.board.used_multipliers = tempMultipliers;
-            this.board.grid = tempGrid;
-        }
+        return this.calculateMoveScore(move);
     }
 
     /**
@@ -70,7 +60,6 @@ export class ScoreCalculator {
                 const letterValue = ScoreCalculator.LETTER_VALUES[letter] || 0;
                 letterScore += letterValue * letterMultiplier;
                 wordMultiplier *= wordMult;
-                this.board.useMultiplier(currentRow, currentCol);
             } else {
                 const letterValue = ScoreCalculator.LETTER_VALUES[letter] || 0;
                 letterScore += letterValue;
@@ -81,46 +70,23 @@ export class ScoreCalculator {
     }
 
     private _calculateCrossingWordsScore(move: Move): number {
-        // Sauvegarder l'état
-        const tempGrid = this.board.grid.map(row => [...row]);
-        const tempMultipliers = new Set(this.board.used_multipliers);
-
-        // Placer les lettres temporairement
+        const vertical = move.direction === Direction.VERTICAL;
+        const crossDirection = vertical ? Direction.HORIZONTAL : Direction.VERTICAL;
+        let score = 0;
         for (let i = 0; i < move.word.length; i++) {
-            const letter = move.word[i];
-            const r = move.row + (move.direction === Direction.VERTICAL ? i : 0);
-            const c = move.col + (move.direction === Direction.HORIZONTAL ? i : 0);
-            this.board.grid[r][c] = letter;
+            const row = move.row + (vertical ? i : 0);
+            const col = move.col + (vertical ? 0 : i);
+            if (this.board.getLetter(row, col) !== null) continue;
+
+            const prefix = BoardUtils.getPrefix(this.board, row, col, crossDirection);
+            const suffix = BoardUtils.getSuffix(this.board, row, col, crossDirection);
+            if (!prefix && !suffix) continue;
+
+            // The new tile gets its premium in both words it forms.
+            const startRow = vertical ? row : row - prefix.length;
+            const startCol = vertical ? col - prefix.length : col;
+            score += this._calculateWordScore(prefix + move.word[i] + suffix, startRow, startCol, crossDirection);
         }
-
-        try {
-            let crossScore = 0;
-            for (let i = 0; i < move.word.length; i++) {
-                const letter = move.word[i];
-                const currentRow = move.row + (move.direction === Direction.VERTICAL ? i : 0);
-                const currentCol = move.col + (move.direction === Direction.HORIZONTAL ? i : 0);
-
-                // Vérifier si c'était une case vide avant
-                if (tempGrid[currentRow][currentCol] === null) {
-                    const crossDirection = move.direction === Direction.HORIZONTAL ? Direction.VERTICAL : Direction.HORIZONTAL;
-
-                    const prefix = BoardUtils.getPrefix(this.board, currentRow, currentCol, crossDirection);
-                    const suffix = BoardUtils.getSuffix(this.board, currentRow, currentCol, crossDirection);
-
-                    if (prefix || suffix) {
-                        const crossWord = prefix + letter + suffix;
-                        const startRow = crossDirection === Direction.VERTICAL ? currentRow - prefix.length : currentRow;
-                        const startCol = crossDirection === Direction.HORIZONTAL ? currentCol - prefix.length : currentCol;
-
-                        const wordScore = this._calculateWordScore(crossWord, startRow, startCol, crossDirection);
-                        crossScore += wordScore;
-                    }
-                }
-            }
-            return crossScore;
-        } finally {
-            this.board.grid = tempGrid;
-            this.board.used_multipliers = tempMultipliers;
-        }
+        return score;
     }
 }

@@ -14,7 +14,6 @@ import ArenaPage from './pages/ArenaPage';
  * `ArenaPage` reste chargee d'emblee : c'est la destination de « / », la rendre
  * paresseuse ajouterait un aller-retour au demarrage sans rien economiser.
  */
-const DictionaryPage = lazy(() => import('./pages/DictionaryPage'));
 const TrainingPage = lazy(() => import('./pages/TrainingPage'));
 const StatsPage = lazy(() => import('./pages/StatsPage'));
 const ArenaStatsPage = lazy(() => import('./pages/ArenaStatsPage'));
@@ -25,6 +24,8 @@ const ReflexChallenge = lazy(() =>
   import('./components/Arena/ReflexChallenge').then(m => ({ default: m.ReflexChallenge }))
 );
 const ClubVerbsPage = lazy(() => import('./pages/ClubVerbsPage'));
+const ClubExpensivePage = lazy(() => import('./pages/ClubExpensivePage'));
+const ChallengeHistoryPage = lazy(() => import('./pages/ChallengeHistoryPage'));
 
 const RouteFallback: React.FC = () => (
   <div className="h-full flex items-center justify-center text-slate-400">
@@ -63,7 +64,8 @@ const App: React.FC = () => {
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route path="/" element={<Navigate to="/arena" replace />} />
-            <Route path="/codex" element={<DictionaryPage />} />
+            {/* Codex a fusionne avec l'Arena : memes tirages, memes extensions. */}
+            <Route path="/codex" element={<Navigate to="/arena?world=explorer" replace />} />
             <Route path="/arena" element={<ArenaPage />} />
             <Route path="/arena/stats" element={<ArenaStatsPage />} />
             <Route path="/arena/study/:world" element={<StudySession />} />
@@ -71,6 +73,11 @@ const App: React.FC = () => {
             <Route path="/arena/entry/:entryId" element={<StudySession singleEntry />} />
             <Route path="/training" element={<TrainingPage />} />
             <Route path="/verbs" element={<ClubVerbsPage />} />
+            <Route path="/cheres" element={<ClubExpensivePage key="cheres" />} />
+            <Route path="/scrabbles" element={<ClubExpensivePage key="sept" cle="sept" />} />
+            <Route path="/scrabbles/8" element={<ClubExpensivePage key="longs" cle="longs" />} />
+            <Route path="/challenges" element={<ChallengeHistoryPage />} />
+            <Route path="/history" element={<Navigate to="/challenges" replace />} />
             <Route path="/stats" element={<StatsPage />} />
           </Routes>
         </Suspense>

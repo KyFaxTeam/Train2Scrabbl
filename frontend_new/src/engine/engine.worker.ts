@@ -3,6 +3,7 @@ import { WordPool } from './services/WordPool';
 import { MoveChecker, type PlacedTile } from './services/MoveChecker';
 import { NaturalFlow } from './modules/NaturalFlow';
 import { formesConjuguees } from './modules/Conjugaisons';
+import { extensionsDesTirages } from './modules/Extensions';
 
 let lexicon: Lexicon | null = null;
 let wordPool: WordPool | null = null;
@@ -19,8 +20,9 @@ let wordPool: WordPool | null = null;
  * v2 : la v1 contenait gaddag.bin (5,74 Mo). Elle est effacee a l'init, sinon
  * ces 5,74 Mo resteraient sur l'appareil des joueurs pour toujours.
  */
-const CACHE_NAME = 'engine-assets-v2';
-const STALE_CACHES = ['engine-assets-v1'];
+const ASSET_VERSION = 3;
+const CACHE_NAME = `engine-assets-v${ASSET_VERSION}`;
+const STALE_CACHES = ['engine-assets-v1', 'engine-assets-v2'];
 
 async function fetchWithCache(url: string, onProgress?: (received: number, total: number) => void) {
     const cache = 'caches' in self ? await caches.open(CACHE_NAME) : null;
@@ -89,7 +91,7 @@ async function initialiser() {
     // le moteur demandait au GADDAG etait un test d'appartenance.
     // Voir scripts/export_lexicon.py.
     const text = await fetchWithCache(
-        `${baseUrl}data/lexicon.txt`,
+        `${baseUrl}data/lexicon.txt?v=${ASSET_VERSION}`,
         (received, total) => self.postMessage({
             type: 'INIT_PROGRESS',
             payload: { step: 'lexique', received, total },
@@ -116,8 +118,14 @@ self.onmessage = async (e: MessageEvent) => {
 
         if (!lexicon || !wordPool) throw new Error('Moteur non initialise');
 
+        if (type === 'LOOKUP_WORDS') {
+            const words = payload.words as string[];
+            self.postMessage({ type: 'WORDS_SUCCESS', payload: words.map(word => lexicon!.has(word)), callId });
+            return;
+        }
+
         if (type === 'GENERATE_NATURAL_FLOW') {
-            const { targetWord, pool, difficulty = 8 } = payload;
+            const { targetWord, pool, difficulty = 8, base } = payload;
             const start = performance.now();
 
             const result = NaturalFlow.genererSituationNaturelle(
@@ -129,7 +137,8 @@ self.onmessage = async (e: MessageEvent) => {
                     profondeurRespiration: difficulty,
                     distributionMots: { court: 0.5, moyen: 0.35, long: 0.15 },
                     maxTentatives: 15,
-                }
+                },
+                base
             );
 
             self.postMessage({
@@ -169,25 +178,33 @@ self.onmessage = async (e: MessageEvent) => {
             return;
         }
 
+        if (type === 'EXTENSIONS') {
+            self.postMessage({ type: 'TARGETS_SUCCESS', payload: extensionsDesTirages(payload.tirages, lexicon), callId });
+            return;
+        }
+
         if (type === 'CHECK_MOVE') {
-            const { initialTiles, placedTiles, expectedWord, rack } = payload as {
+            const { initialTiles, placedTiles, rack, targetVerb, anyMoveTop } = payload as {
                 initialTiles: PlacedTile[];
                 placedTiles: PlacedTile[];
-                expectedWord: string;
                 rack: string[];
+                targetVerb?: string;
+                /** Lettres cheres : le top est le meilleur coup tout court, pas le meilleur scrabble. */
+                anyMoveTop?: boolean;
             };
 
             const checker = new MoveChecker(lexicon, initialTiles);
             const verdict = checker.check(placedTiles);
-            // La reference est le meilleur SCRABBLE : un collage qui reutilise
-            // une lettre du plateau n'est pas ce qu'on demande au joueur.
-            const meilleur = checker
-                .findPlacements(expectedWord, rack)
-                .find(p => p.tilesUsed === rack.length) ?? null;
+            const fullRack = verdict.legal && verdict.tilesUsed === rack.length;
+            const top = anyMoveTop
+                ? (verdict.legal ? checker.findBestMove(rack) : null)
+                : fullRack ? checker.findBestFullRackMove(rack) : null;
+            const matchesVerb = Boolean(fullRack && targetVerb && verdict.word
+                && formesConjuguees(targetVerb, word => lexicon!.has(word), verdict.word.length).includes(verdict.word));
 
             self.postMessage({
                 type: 'CHECK_SUCCESS',
-                payload: { verdict, meilleur },
+                payload: { verdict, top, matchesVerb },
                 callId,
             });
             return;

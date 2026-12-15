@@ -17,7 +17,7 @@ import { getBatchWords, MASTER_TIER_BATCHES, TOTAL_BATCHES } from '../data/maste
  * Un verbe reussi a l'entrainement ces trois derniers jours redescend au groupe 5.
  */
 
-export type VerbSource = 'perso' | 'club' | 'lent' | 'lot';
+export type VerbSource = 'perso' | 'club' | 'lent' | 'lot' | 'cap';
 
 export interface VerbCandidate {
   verbe: string;

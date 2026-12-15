@@ -10,17 +10,24 @@ import type {
 import { MoveChecker } from '../services/MoveChecker';
 import { WordValidator } from '../services/WordValidator';
 import { WordPool } from '../services/WordPool';
+import { ScoreCalculator } from '../services/ScoreCalculator';
 
-/** Le couloir reserve au mot cible : sept cases vides, et rien qui le prolonge. */
+/** Le couloir reserve au mot cible : cases vides (plus lettre d'appui si 8L), et rien qui le prolonge. */
 interface Couloir {
     row: number;
     col: number;
     direction: 'H' | 'V';
     /** Cases du couloir + les deux cases qui le prolongeraient, interdites au decor. */
     interdites: Set<string>;
+    /** Indice de la lettre d'appui dans motCible si 8L (-1 si 7L sec). */
+    appuiIndex?: number;
+    /** Rallonge : le mot deja pose occupe les cases `baseDebut` a `baseDebut + baseLongueur - 1` du couloir. */
+    baseDebut?: number;
+    baseLongueur?: number;
 }
 
 const cle = (row: number, col: number) => `${row},${col}`;
+
 
 /**
  * Construction d'un plateau d'entrainement.
@@ -77,43 +84,136 @@ export class NaturalFlow {
     // Couloir
     // ------------------------------------------------------------------
 
-    private static _choisirCouloir(longueur: number, taille: number): Couloir {
-        const direction: 'H' | 'V' = Math.random() < 0.5 ? 'H' : 'V';
-        const vertical = direction === 'V';
+    private static _choisirCouloir(motCible: string, tirage: string[], taille: number, base?: string): Couloir {
+        const longueur = motCible.length;
         const centre = Math.floor(taille / 2);
 
-        // Le couloir reste dans la zone centrale : un scrabble colle au bord
-        // n'a presque aucune facon de s'accrocher. Mais il ne passe jamais par
-        // la case centrale, ni ne la touche par un bout : en partie, le premier
-        // mot couvre le centre - le plateau montre au joueur doit donc l'avoir
-        // deja occupe, et c'est le decor qui s'en charge.
-        let debut: number;
-        let fixe: number;
-        do {
-            debut = 2 + Math.floor(Math.random() * (taille - longueur - 3));
-            fixe = 3 + Math.floor(Math.random() * (taille - 6));
-        } while (fixe === centre && debut - 1 <= centre && centre <= debut + longueur);
+        // Déterminer l'indice de la lettre d'appui si 8L (mot de 8 lettres joué avec 7 jetons)
+        const baseDebut = base ? motCible.indexOf(base) : -1;
+        const dansBase = (i: number) => base !== undefined && i >= baseDebut && i < baseDebut + base.length;
 
-        const row = vertical ? debut : fixe;
-        const col = vertical ? fixe : debut;
-
-        const interdites = new Set<string>();
-        for (let i = -1; i <= longueur; i++) {
-            const r = row + (vertical ? i : 0);
-            const c = col + (vertical ? 0 : i);
-            if (r >= 0 && r < taille && c >= 0 && c < taille) interdites.add(cle(r, c));
+        let appuiIndex = -1;
+        if (!base && longueur === tirage.length + 1) {
+            const tirageCopy = [...tirage];
+            for (let i = 0; i < motCible.length; i++) {
+                const char = motCible[i];
+                const idx = tirageCopy.indexOf(char);
+                if (idx !== -1) {
+                    tirageCopy.splice(idx, 1);
+                } else {
+                    appuiIndex = i;
+                    break;
+                }
+            }
+            if (appuiIndex === -1) appuiIndex = longueur - 1;
         }
 
-        return { row, col, direction, interdites };
+        const boardTmp = new Board();
+        const candidates: Array<{
+            row: number;
+            col: number;
+            direction: 'H' | 'V';
+            score: number;
+            interdites: Set<string>;
+        }> = [];
+
+        for (const direction of ['H', 'V'] as const) {
+            const vertical = direction === 'V';
+            // Une case libre de chaque cote, sauf pour 14 et 15 lettres qui vont au bord
+            const minDebut = longueur > taille - 2 ? 0 : 1;
+            const maxDebut = taille - longueur - minDebut;
+
+            for (let debut = minDebut; debut <= maxDebut; debut++) {
+                for (let fixe = 1; fixe < taille - 1; fixe++) {
+                    // Éviter de traverser la case centrale (7,7) réservée au décor
+                    if (fixe === centre && debut <= centre && centre < debut + longueur) {
+                        continue;
+                    }
+
+                    const row = vertical ? debut : fixe;
+                    const col = vertical ? fixe : debut;
+
+                    // Évaluer le potentiel naturel (multiplicateurs) pour assurer que le mot cible soit le top
+                    let score = 0;
+                    let maxWordMult = 1;
+                    for (let i = 0; i < longueur; i++) {
+                        const r = row + (vertical ? i : 0);
+                        const c = col + (vertical ? 0 : i);
+                        const [lMult, wMult] = boardTmp.getMultiplier(r, c);
+                        const val = ScoreCalculator.LETTER_VALUES[motCible[i]] || 1;
+                        score += val * lMult;
+                        if (wMult > maxWordMult) maxWordMult = wMult;
+
+                        if (val >= 8) {
+                            if (lMult === 3) score += 60;
+                            else if (lMult === 2) score += 30;
+                            if (wMult === 3) score += 80;
+                            else if (wMult === 2) score += 40;
+                        } else {
+                            if (wMult === 3) score += 30;
+                            else if (wMult === 2) score += 15;
+                            if (lMult === 3) score += 10;
+                        }
+                    }
+                    score *= maxWordMult;
+
+                    const distCentre = Math.abs(fixe - centre);
+                    score -= distCentre * 2;
+
+                    if (appuiIndex >= 0) {
+                        const rAppui = row + (vertical ? appuiIndex : 0);
+                        const cAppui = col + (vertical ? 0 : appuiIndex);
+                        const distAppuiCentre = Math.abs(rAppui - centre) + Math.abs(cAppui - centre);
+                        score -= distAppuiCentre;
+                    }
+
+                    const interdites = new Set<string>();
+                    for (let i = -1; i <= longueur; i++) {
+                        const r = row + (vertical ? i : 0);
+                        const c = col + (vertical ? 0 : i);
+                        if (r >= 0 && r < taille && c >= 0 && c < taille) {
+                            // Si 8L, la case d'appui sera posée par le mot d'accroche
+                            if (appuiIndex >= 0 && i === appuiIndex) continue;
+                            // Rallonge : le mot de base est sur la grille, le decor peut s'y croiser
+                            if (dansBase(i)) continue;
+                            interdites.add(cle(r, c));
+                        }
+                    }
+
+                    candidates.push({ row, col, direction, score, interdites });
+                }
+            }
+        }
+
+        candidates.sort((a, b) => b.score - a.score);
+        // Sélection pondérée : pour mots courts (<7L), restreindre aux meilleurs couloirs
+        const poolSize = longueur < 7 ? 3 : 8;
+        const topPool = candidates.slice(0, Math.min(poolSize, candidates.length));
+        const chosen = topPool.length > 0
+            ? topPool[Math.floor(Math.random() * topPool.length)]
+            : {
+                row: 3,
+                col: 3,
+                direction: 'H' as const,
+                interdites: new Set<string>(),
+                score: 0,
+            };
+
+        return {
+            row: chosen.row,
+            col: chosen.col,
+            direction: chosen.direction,
+            interdites: chosen.interdites,
+            appuiIndex,
+            baseDebut: base ? baseDebut : undefined,
+            baseLongueur: base?.length,
+        };
     }
 
     /**
-     * Plante le mot de decor qui servira d'accroche : perpendiculaire au
-     * couloir, colle a l'une de ses lettres, et tel que la soudure soit un mot.
-     *
-     * Exemple : le couloir porte un E en (7,9) ; on pose CHAT au-dessus, dans la
-     * colonne 9, de sorte que la colonne se lise CHAT + E = CHATE... ou plutot
-     * un mot qui existe - c'est le lexique qui tranche, pas nous.
+     * Plante le mot de decor qui servira d'accroche :
+     * - Pour 8L : mot perpendiculaire croisant exactement la case d'appui avec la lettre voulue.
+     * - Pour 7L : mot perpendiculaire colle a l'une de ses lettres (soudure).
      */
     private static _poserAccroche(
         grille: Board,
@@ -125,6 +225,72 @@ export class NaturalFlow {
     ): string | null {
         const vertical = couloir.direction === 'V';
         const taille = grille.size;
+
+        // Rallonge : l'accroche est le mot de base lui-meme, pose dans le couloir
+        if (couloir.baseDebut !== undefined && couloir.baseLongueur) {
+            const mot = motCible.slice(couloir.baseDebut, couloir.baseDebut + couloir.baseLongueur);
+            NaturalFlow._appliquerPlacement(grille, {
+                mot,
+                position: [
+                    couloir.row + (vertical ? couloir.baseDebut : 0),
+                    couloir.col + (vertical ? 0 : couloir.baseDebut),
+                ],
+                direction: couloir.direction,
+            });
+            return mot;
+        }
+
+        if (couloir.appuiIndex !== undefined && couloir.appuiIndex >= 0) {
+            const appuiIdx = couloir.appuiIndex;
+            const hookRow = couloir.row + (vertical ? appuiIdx : 0);
+            const hookCol = couloir.col + (vertical ? 0 : appuiIdx);
+            const lettreAppui = motCible[appuiIdx];
+
+            const candidats = wordPool.getMotsContenantLettre(lettreAppui, 3, 5);
+            if (!candidats || candidats.length === 0) return null;
+
+            const shuffled = [...candidats].sort(() => Math.random() - 0.5).slice(0, 40);
+
+            for (const mot of shuffled) {
+                const indices: number[] = [];
+                for (let k = 0; k < mot.length; k++) {
+                    if (mot[k] === lettreAppui) indices.push(k);
+                }
+
+                for (const k of indices) {
+                    const debutRow = vertical ? hookRow : hookRow - k;
+                    const debutCol = vertical ? hookCol - k : hookCol;
+                    const finRow = vertical ? debutRow : debutRow + mot.length - 1;
+                    const finCol = vertical ? debutCol + mot.length - 1 : debutCol;
+
+                    if (debutRow < 0 || debutCol < 0 || finRow >= taille || finCol >= taille) continue;
+
+                    let libre = true;
+                    for (let p = 0; p < mot.length; p++) {
+                        const r = debutRow + (vertical ? 0 : p);
+                        const c = debutCol + (vertical ? p : 0);
+                        if (r === hookRow && c === hookCol) continue;
+                        if (couloir.interdites.has(cle(r, c)) || grille.getLetter(r, c) !== null) {
+                            libre = false;
+                            break;
+                        }
+                    }
+                    if (!libre) continue;
+
+                    const placement: Placement = {
+                        mot,
+                        position: [debutRow, debutCol],
+                        direction: vertical ? 'H' : 'V',
+                    };
+
+                    NaturalFlow._appliquerPlacement(grille, placement);
+                    NaturalFlow._appliquerPlacement(avecCible, placement);
+                    return mot;
+                }
+            }
+            return null;
+        }
+
         const candidats = wordPool.getMotsCourts(60).concat(wordPool.getMotsMoyens(40));
 
         const positions = Array.from({ length: motCible.length }, (_, i) => i);
@@ -182,6 +348,7 @@ export class NaturalFlow {
 
         return null;
     }
+
 
     // ------------------------------------------------------------------
     // Respiration
@@ -452,6 +619,50 @@ export class NaturalFlow {
         return mots;
     }
 
+    /**
+     * Sac de lettres pour completer le chevalet d'un mot court : la distribution
+     * du Scrabble francais, sans les lettres cheres (une seule par chevalet, celle
+     * du mot cible) ni les jokers.
+     *
+     * Avant, les jetons d'appoint venaient de neuf consonnes « inertes »
+     * (B C D F G H M P V) : des chevalets comme ACCCGUX, ou le mot cible
+     * sautait aux yeux puisque c'etait tout ce que l'on pouvait jouer. Ici le
+     * chevalet ressemble a une vraie partie, et c'est le moteur (findBestMove,
+     * exact) qui garantit que le mot a lettre chere reste le top.
+     */
+    private static readonly SAC_APPOINT =
+        'AAAAAAAAA' + 'BB' + 'CC' + 'DDD' + 'EEEEEEEEEEEEEEE' + 'FF' + 'GG' + 'HH' + 'IIIIIIII' +
+        'LLLLL' + 'MMM' + 'NNNNNN' + 'OOOOOO' + 'PP' + 'RRRRRR' + 'SSSSSS' + 'TTTTTT' + 'UUUUUU' + 'VV';
+    private static readonly VOYELLES = new Set(['A', 'E', 'I', 'O', 'U', 'Y']);
+
+    /**
+     * Complete le mot court en un chevalet de sept lettres, equilibre comme en
+     * partie : deux a quatre voyelles, jamais trois fois la meme lettre.
+     */
+    static chevaletRealiste(word: string, alea: () => number = Math.random): string[] {
+        const rack = [...word];
+        const compte = (ch: string) => rack.filter(c => c === ch).length;
+        const voyelles = () => rack.filter(c => NaturalFlow.VOYELLES.has(c)).length;
+        const sac = NaturalFlow.SAC_APPOINT;
+        let garde = 0;
+        while (rack.length < 7 && garde++ < 500) {
+            const ch = sac[Math.floor(alea() * sac.length)];
+            const restantes = 7 - rack.length;
+            const v = voyelles();
+            const estVoyelle = NaturalFlow.VOYELLES.has(ch);
+            if (compte(ch) >= 2) continue;
+            // Trop de voyelles a venir, ou plus assez de place pour en mettre deux
+            if (estVoyelle && v >= 4) continue;
+            if (!estVoyelle && v + restantes - 1 < 2) continue;
+            rack.push(ch);
+        }
+        while (rack.length < 7) rack.push('E');
+        return rack.sort();
+    }
+
+    /** Nombre de chevalets essayes sur un meme plateau avant d'en construire un autre. */
+    private static readonly CHEVALETS_PAR_PLATEAU = 8;
+
     // ------------------------------------------------------------------
     // Assemblage
     // ------------------------------------------------------------------
@@ -464,19 +675,24 @@ export class NaturalFlow {
         config: NaturalFlowConfig = {
             profondeurRespiration: 8,
             distributionMots: { court: 0.5, moyen: 0.35, long: 0.15 },
-            maxTentatives: 10,
-        }
+            maxTentatives: 20,
+        },
+        base?: string
     ): SituationEntrainement | null {
         const jetonsMinimum = config.jetonsMinimum ?? 12;
+        const maxTentatives = config.maxTentatives ?? 20;
         if (motCible.length < 2) return null;
 
-        for (let tentative = 1; tentative <= config.maxTentatives; tentative++) {
+        let bestFallback: SituationEntrainement | null = null;
+        let bestGap = -Infinity;
+
+        for (let tentative = 1; tentative <= maxTentatives; tentative++) {
             // Deux plateaux menes de front : `grille` est celui que verra le
             // joueur, `avecCible` porte en plus le mot a trouver. Chaque mot de
             // decor doit etre valide sur les deux.
             const grille = new Board();
             const avecCible = new Board();
-            const couloir = NaturalFlow._choisirCouloir(motCible.length, grille.size);
+            const couloir = NaturalFlow._choisirCouloir(motCible, tirage, grille.size, base);
 
             NaturalFlow._appliquerPlacement(avecCible, {
                 mot: motCible,
@@ -497,14 +713,45 @@ export class NaturalFlow {
             const jetons = NaturalFlow._getOccupiedCells(grille).length;
             if (jetons < jetonsMinimum) continue;
 
-            // Seuls les collages qui posent TOUT le chevalet comptent : c'est la
-            // definition d'un scrabble, et la prime de 50 en depend.
+            const isShortWord = motCible.length < 7;
             const checker = MoveChecker.fromGrid(lexicon, grille.grid);
-            const collages = checker
-                .findPlacements(motCible, tirage)
-                .filter(p => p.tilesUsed === tirage.length);
 
-            if (collages.length === 0) continue;
+            let activeRack = tirage;
+            let collages: { row: number; col: number; direction: 'H' | 'V'; score: number; tilesUsed: number }[] = [];
+            let isTop = false;
+            let topScore = 0;
+
+            if (isShortWord) {
+                // Mot court (lettres cheres) : on cherche un chevalet realiste dont le
+                // mot cible est le VRAI top de la grille - le coup le mieux paye parmi
+                // tous les coups jouables, calcule exactement par findBestMove. Pas
+                // de repli : un exercice dont le top serait un autre coup enseignerait
+                // le mauvais reflexe, on refait plutot le plateau.
+                for (let essai = 0; essai < NaturalFlow.CHEVALETS_PAR_PLATEAU && !isTop; essai++) {
+                    const rack = NaturalFlow.chevaletRealiste(motCible);
+                    const poses = checker
+                        .findPlacements(motCible, rack)
+                        .filter(p => p.tilesUsed === motCible.length);
+                    if (poses.length === 0) break; // le couloir ne depend pas du chevalet
+                    const top = checker.findBestMove(rack);
+                    if (top && poses[0].score >= top.score) {
+                        activeRack = rack;
+                        collages = poses;
+                        isTop = true;
+                        topScore = top.score;
+                    }
+                }
+                if (!isTop) continue;
+            } else {
+                collages = checker
+                    .findPlacements(motCible, activeRack)
+                    .filter(p => p.tilesUsed === tirage.length);
+                if (collages.length === 0) continue;
+                const bestMove = checker.findBestFullRackMove(activeRack);
+                topScore = bestMove ? bestMove.score : collages[0].score;
+                isTop = collages[0].score >= topScore;
+            }
+            const targetScore = collages[0].score;
 
             const solutions: Solution[] = collages.map(c => ({
                 mot: motCible,
@@ -513,9 +760,9 @@ export class NaturalFlow {
                 score: c.score,
             }));
 
-            return {
+            const situation: SituationEntrainement = {
                 grille: grille.grid,
-                tirage,
+                tirage: activeRack,
                 solutions,
                 meilleurScore: solutions[0].score,
                 metadata: {
@@ -527,8 +774,19 @@ export class NaturalFlow {
                     tentatives: tentative,
                 },
             };
+
+            // Si c'est le top garanti, on renvoie immédiatement la situation
+            if (isTop) {
+                return situation;
+            }
+
+            const gap = targetScore - topScore; // negatif
+            if (gap > bestGap) {
+                bestGap = gap;
+                bestFallback = situation;
+            }
         }
 
-        return null;
+        return bestFallback;
     }
 }

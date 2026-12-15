@@ -4,15 +4,16 @@ import { MobileNav } from './MobileNav';
 import { SmartPopup } from '../Learning';
 import { useLearningStore } from '../../store/useLearningStore';
 import { isPosterSeen } from '../Challenge/challengeFlags';
+import { CHALLENGE_END_MS } from '../../services/challengeService';
 
 // L'affiche du Challenge 125 tire Firebase : chargee a part, un peu apres le premier ecran,
-// et seulement sur un appareil qui ne l'a pas encore vue.
+// et seulement sur un appareil qui ne l'a pas encore vue (pendant le challenge actif).
 const ChallengeAnnouncement = lazy(() => import('../Challenge/ChallengeAnnouncement'));
 
 function useAfficheChallenge(): boolean {
     const [show, setShow] = useState(false);
     useEffect(() => {
-        if (isPosterSeen()) return;
+        if (Date.now() >= CHALLENGE_END_MS || isPosterSeen()) return;
         const t = setTimeout(() => setShow(true), 1200);
         return () => clearTimeout(t);
     }, []);

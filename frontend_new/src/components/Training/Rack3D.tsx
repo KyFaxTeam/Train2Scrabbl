@@ -23,6 +23,8 @@ interface Rack3DProps {
     onDropOnSlot: (rackId: number, slot: number) => void;
     /** Jeton en cours de glisser au doigt : sa place s'estompe. */
     enMain?: number | null;
+    /** Lettres a mettre en valeur (mode Lettres cheres) : encre violette et liseré. */
+    precieuses?: Set<string>;
 }
 
 /**
@@ -33,7 +35,7 @@ interface Rack3DProps {
  * lettres, ou on reprend un jeton du plateau a l'endroit voulu.
  */
 export const Rack3D: React.FC<Rack3DProps> = ({
-    tiles, selected, disabled, onTileClick, onTileTouchStart, onDropOnSlot, enMain = null,
+    tiles, selected, disabled, onTileClick, onTileTouchStart, onDropOnSlot, enMain = null, precieuses,
 }) => {
     const [survol, setSurvol] = useState<number | null>(null);
 
@@ -57,6 +59,7 @@ export const Rack3D: React.FC<Rack3DProps> = ({
                 {tiles.map((tile, i) => {
                     const actif = !tile.used && !disabled;
                     const choisi = selected === i && !tile.used;
+                    const precieuse = !!precieuses?.has(tile.char);
                     return (
                         <div
                             key={tile.id}
@@ -83,7 +86,8 @@ export const Rack3D: React.FC<Rack3DProps> = ({
                                     }}
                                     onTouchStart={(e) => { if (actif) onTileTouchStart(e, tile.char, tile.id); }}
                                     disabled={!actif}
-                                    aria-label={`Jeton ${tile.char}`}
+                                    aria-label={`Jeton ${tile.char}${precieuse ? ', lettre chère' : ''}`}
+                                    data-precieuse={precieuse || undefined}
                                     aria-pressed={choisi}
                                     className={clsx(
                                         'absolute inset-0 rounded-[6px] transition-transform duration-150',
@@ -95,10 +99,12 @@ export const Rack3D: React.FC<Rack3DProps> = ({
                                     style={{
                                         touchAction: 'none',
                                         background: 'linear-gradient(170deg, #fffaf0 0%, #f6e8cf 55%, #ead6b2 100%)',
-                                        color: '#3d2a1a',
+                                        color: precieuse ? '#6b21a8' : '#3d2a1a',
                                         boxShadow: choisi
                                             ? '0 3px 0 #c4a271, 0 0 0 2px #f59e0b, 0 10px 16px -4px rgba(245,158,11,.6)'
-                                            : '0 2px 0 #c4a271, 0 3px 0 #a9875a, 0 6px 8px -3px rgba(40,20,5,.5)',
+                                            : precieuse
+                                                ? '0 2px 0 #c4a271, 0 3px 0 #a9875a, 0 0 0 2px rgba(147,51,234,.55), 0 6px 12px -3px rgba(147,51,234,.55)'
+                                                : '0 2px 0 #c4a271, 0 3px 0 #a9875a, 0 6px 8px -3px rgba(40,20,5,.5)',
                                     }}
                                 >
                                     <span className="absolute inset-0 flex items-center justify-center">{tile.char}</span>

@@ -7,9 +7,9 @@ import {
   onValue,
   push,
   runTransaction,
-  Database,
+  type Database,
   type Unsubscribe,
-} from 'firebase/database';
+} from './databaseTransport';
 
 export const FIREBASE_CONFIG = {
   projectId: "wwl-faizers",
@@ -187,7 +187,7 @@ class FirebaseVerbsService {
 
     const localKey = `verb_player_${slug}`;
 
-    if (this.isConnected && this.db) {
+    if (this.db) {
       try {
         const playerRef = ref(this.db, `verb_mastery/players/${slug}`);
         const snap = await get(playerRef);

@@ -227,6 +227,25 @@ const StatsPage: React.FC = () => {
                     </div>
                 )}
 
+                {/* Lien discret vers le Palmarès des Challenges */}
+                <div className="pt-2">
+                    <button
+                        onClick={() => navigate('/challenges')}
+                        className="w-full flex items-center justify-between p-4 bg-white rounded-xl border border-slate-100 hover:border-amber-200 shadow-sm transition group"
+                    >
+                        <div className="flex items-center gap-3">
+                            <div className="p-2 bg-amber-50 text-amber-600 rounded-lg group-hover:scale-105 transition">
+                                <Trophy className="w-5 h-5" />
+                            </div>
+                            <div className="text-left">
+                                <div className="text-sm font-bold text-slate-800">Palmarès & Challenges du Club</div>
+                                <div className="text-xs text-slate-400">Archives des grands défis et champions</div>
+                            </div>
+                        </div>
+                        <ChevronRight className="w-5 h-5 text-slate-400 group-hover:text-amber-500 transition" />
+                    </button>
+                </div>
+
             </div>
         </div>
     );
