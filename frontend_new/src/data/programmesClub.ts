@@ -100,7 +100,7 @@ export const PROGRAMMES: Record<CleProgramme, ProgrammeClub> = {
     solutions: (word) => (EXPENSIVE_ANAGRAM_MAP[getAnagramRack(word)] || []).map((m) => m.word),
     toutesExigees: true,
     secondes: 18,
-    plateau: '/training?mode=cheres',
+    plateau: '/cheres?vue=plateau',
     longueurs: [2, 3, 4, 5, 6],
     textes: {
       marque: 'CHÈRES',
@@ -131,7 +131,7 @@ export const PROGRAMMES: Record<CleProgramme, ProgrammeClub> = {
     solutions: (word) => ficheSept(word)?.mots ?? [],
     toutesExigees: false,
     secondes: 25,
-    plateau: '/training?mode=libre',
+    plateau: '/scrabbles?vue=plateau',
     longueurs: [],
     textes: {
       marque: '7 LETTRES',
@@ -162,7 +162,7 @@ export const PROGRAMMES: Record<CleProgramme, ProgrammeClub> = {
     solutions: (word) => ficheLongs(word)?.mots ?? [],
     toutesExigees: false,
     secondes: 40,
-    plateau: '/training?mode=longs',
+    plateau: '/scrabbles/8?vue=plateau',
     longueurs: [8, 9, 10, 11, 12, 13, 14, 15],
     textes: {
       marque: '8 ET +',

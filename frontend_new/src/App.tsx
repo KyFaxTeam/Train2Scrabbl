@@ -1,7 +1,8 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { Layout } from './components/Layout/Layout';
+import { CHALLENGE_END_MS } from './services/challengeService';
 import ArenaPage from './pages/ArenaPage';
 
 /**
@@ -56,6 +57,34 @@ function usePrechauffageMoteur() {
   }, []);
 }
 
+/**
+ * L'ancienne page Training : chaque categorie a maintenant son onglet Training
+ * dans son club. Les liens /training?mode=... y menent ; seul le training du
+ * CAP 125, pendant le defi, garde sa page.
+ */
+const DESTINATION_TRAINING: Record<string, string> = {
+  verbes: '/verbs', cap: '/verbs', cheres: '/cheres', libre: '/scrabbles', longs: '/scrabbles/8',
+};
+/** Le club ou mene l'adresse, ou null pour le training du CAP pendant le defi. */
+function destinationTraining(search: string): string | null {
+  const demande = new URLSearchParams(search).get('mode');
+  if (demande === 'cap' && Date.now() < CHALLENGE_END_MS) return null;
+  let mode = demande;
+  let connecte = false;
+  try {
+    mode = mode || localStorage.getItem('faizers_training_mode');
+    connecte = !!localStorage.getItem('faizers_verb_user');
+  } catch { /* stockage interdit : choix par defaut */ }
+  const club = DESTINATION_TRAINING[mode || ''] ?? (connecte ? '/verbs' : '/cheres');
+  return `${club}?vue=plateau`;
+}
+
+const TrainingRoute: React.FC = () => {
+  const { search } = useLocation();
+  const cible = destinationTraining(search);
+  return cible ? <Navigate to={cible} replace /> : <TrainingPage />;
+};
+
 const App: React.FC = () => {
   usePrechauffageMoteur();
   return (
@@ -71,7 +100,7 @@ const App: React.FC = () => {
             <Route path="/arena/study/:world" element={<StudySession />} />
             <Route path="/arena/reflex" element={<ReflexChallenge />} />
             <Route path="/arena/entry/:entryId" element={<StudySession singleEntry />} />
-            <Route path="/training" element={<TrainingPage />} />
+            <Route path="/training" element={<TrainingRoute />} />
             <Route path="/verbs" element={<ClubVerbsPage />} />
             <Route path="/cheres" element={<ClubExpensivePage key="cheres" />} />
             <Route path="/scrabbles" element={<ClubExpensivePage key="sept" cle="sept" />} />

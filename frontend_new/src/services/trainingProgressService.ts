@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getDatabase, ref, get, push, runTransaction, type Database } from './databaseTransport';
+import { getDatabase, ref, get, push, set, runTransaction, type Database } from './databaseTransport';
 import { FIREBASE_CONFIG, type PlayerVerbProfile, type WordStatsTree } from './firebaseVerbsService';
 import { getBatchWords, TOTAL_BATCHES } from '../data/masterVerbsDb';
 import { PROGRAMMES } from '../data/programmesClub';
@@ -15,6 +15,8 @@ import type { TrainingMode } from './trainingService';
  * - `lot_reviews/{slug}/{categorie}/{lot}` : la revision d'un lot sur plateau.
  *   Un lot est revise quand chacun de ses mots a ete retrouve sur une grille.
  *   C'est un statut a part : il ne valide pas le lot de l'apprentissage.
+ * - `training_totaux/{categorie}/{slug}` : les compteurs de ce journal, que
+ *   l'onglet Membres lit pour tout le club sans telecharger chaque grille.
  */
 
 /** Les quatre programmes revisables sur plateau. */
@@ -65,12 +67,47 @@ function base(): Database | null {
 
 // ---------- journal des grilles ----------
 
-export async function pousserExercice(slug: string, entree: object): Promise<void> {
+/** L'avancement d'un joueur au training d'une categorie, pour l'onglet Membres. */
+export interface TotauxTraining {
+    grilles?: number;
+    trouves?: number;
+    dernier?: number;
+    /** Lot -> revision sur plateau (fin absente tant que des mots restent a retrouver). */
+    lots?: Record<string, { du1er: number; jouables: number; fin?: number }>;
+}
+
+const cheminTotaux = (slug: string, cle: CleRevue) => `verb_mastery/training_totaux/${cle}/${slug}`;
+
+export async function pousserExercice(
+    slug: string, entree: { mode?: string; statut?: string; date?: number }
+): Promise<void> {
     const d = base();
     if (!d || !slug) return;
     try {
         await push(ref(d, `verb_mastery/training_log/${slug}`), entree);
     } catch { /* l'entree reste sur l'appareil */ }
+    const cle = entree.mode === 'cap' ? 'verbes' : CLE_DU_MODE[entree.mode as TrainingMode];
+    if (!cle) return;
+    try {
+        await runTransaction(ref(d, cheminTotaux(slug, cle)), (cur: TotauxTraining | null) => ({
+            ...(cur ?? {}),
+            grilles: (cur?.grilles ?? 0) + 1,
+            trouves: (cur?.trouves ?? 0) + (entree.statut === 'trouve' ? 1 : 0),
+            dernier: entree.date ?? Date.now(),
+        }));
+    } catch { /* le journal suffit ; le compteur se rattrapera a la grille suivante */ }
+}
+
+/** Les compteurs de toute la categorie, par joueur. */
+export async function lireTotaux(cle: CleRevue): Promise<Record<string, TotauxTraining>> {
+    const d = base();
+    if (!d) return {};
+    try {
+        const snap = await get(ref(d, `verb_mastery/training_totaux/${cle}`));
+        return snap.exists() ? (snap.val() as Record<string, TotauxTraining>) : {};
+    } catch {
+        return {};
+    }
 }
 
 export async function lireJournal<T>(slug: string): Promise<T[]> {
@@ -152,7 +189,13 @@ export async function noterGrilleDuLot(
     const mots = motsDuLot(cle, lot);
     try {
         const res = await runTransaction(ref(d, cheminRevue(slug, cle, lot)), (cur: RevueLot | null) => appliquerIssue(cur, mots, mot, issue));
-        return (res.snapshot.val() as RevueLot | null) ?? null;
+        const revue = (res.snapshot.val() as RevueLot | null) ?? null;
+        if (revue) {
+            const resume: { du1er: number; jouables: number; fin?: number } = premierCoup(revue);
+            if (revue.fin) resume.fin = revue.fin;
+            void set(ref(d, `${cheminTotaux(slug, cle)}/lots/${lot}`), resume).catch(() => { /* resume recalcule a la grille suivante */ });
+        }
+        return revue;
     } catch (e) {
         console.warn('Révision du lot non enregistrée', e);
         return null;

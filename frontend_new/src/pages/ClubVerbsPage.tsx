@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, Suspense, lazy } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -23,7 +23,7 @@ import {
   Lock,
   LockOpen,
   Crown,
-  GraduationCap,
+  Swords,
   Target,
   Trash2,
   Bookmark,
@@ -55,9 +55,13 @@ import { addXP as addXPToDb, updateStreak } from '../services/learningStore';
 import { WeeklyClubPanel } from '../components/Verbs/WeeklyClubPanel';
 import { JaugeClub, useHautDePage } from '../components/Club/JaugeClub';
 import { CodexVerbes } from '../components/Codex/CodexDense';
+import { AvancementTraining } from '../components/Club/AvancementTraining';
 import { VerbInfo, VerbLegend } from '../components/Verbs/VerbInfo';
 import { VerbGuidePanel } from '../components/Verbs/VerbGuidePanel';
 import { VerbRack } from '../components/Verbs/VerbRack';
+
+// Le plateau du Training ne se telecharge qu'a l'ouverture de son onglet
+const TrainingPage = lazy(() => import('./TrainingPage'));
 import { VerbAnswerInput } from '../components/Verbs/VerbAnswerInput';
 import { VERB_DEFINITIONS } from '../data/verbDefinitions';
 import { isCapTrainingVerb } from '../data/capTrainingVerbs';
@@ -72,7 +76,7 @@ import { Cap125Training, TrainingCoach } from '../components/Challenge/Cap125Tra
 import { TrainingBubble } from '../components/Challenge/TrainingBubble';
 import { summarizeTraining } from '../services/challengeService';
 
-type TabMode = 'training' | 'team' | 'blacklisted' | 'codex' | 'guide' | 'cap-training';
+type TabMode = 'training' | 'team' | 'blacklisted' | 'codex' | 'guide' | 'cap-training' | 'plateau';
 type ScreenMode = 'selector' | 'preview' | 'quiz' | 'validation' | 'summary';
 
 // Synthétiseur audio Web Audio API pour les chimes de réussite (zéro fichier externe)
@@ -439,7 +443,9 @@ const PantheonCelebration: React.FC<{
 
 export const ClubVerbsPage: React.FC = () => {
   // Navigation
-  const [activeTab, setActiveTab] = useState<TabMode>('training');
+  const [activeTab, setActiveTab] = useState<TabMode>(() =>
+    new URLSearchParams(window.location.search).get('vue') === 'plateau' ? 'plateau' : 'training'
+  );
   const racine = useHautDePage(activeTab);
   const [screenMode, setScreenMode] = useState<ScreenMode>('selector');
 
@@ -454,6 +460,8 @@ export const ClubVerbsPage: React.FC = () => {
   });
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(() => {
     const saved = localStorage.getItem('faizers_verb_user');
+    // Arrivee sur l'onglet Training : il explique lui-meme pourquoi un pseudo est utile
+    if (new URLSearchParams(window.location.search).get('vue') === 'plateau') return false;
     return !saved || ['JOUEUR', 'ANTIGRAVITY', 'MEMBRE'].includes(saved.trim().toUpperCase());
   });
   const [typedAuthName, setTypedAuthName] = useState('');
@@ -680,7 +688,7 @@ export const ClubVerbsPage: React.FC = () => {
   useEffect(() => {
     if (!playerName || ['JOUEUR', 'ANTIGRAVITY', 'MEMBRE'].includes(playerName.toUpperCase())) {
       setProfile(null);
-      setIsAuthModalOpen(true);
+      if (new URLSearchParams(window.location.search).get('vue') !== 'plateau') setIsAuthModalOpen(true);
       return;
     }
     const slug = firebaseVerbsService.slugify(playerName);
@@ -739,6 +747,11 @@ export const ClubVerbsPage: React.FC = () => {
     setActiveTab('cap-training');
     setScreenMode('selector');
   }, [location.search, myChallenge]);
+
+  // Lien vers l'onglet Training : /verbs?vue=plateau (ancienne page /training comprise)
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get('vue') === 'plateau') setActiveTab('plateau');
+  }, [location.search]);
 
   const requestChallengeJoin = () => {
     markPosterSeen();
@@ -1431,7 +1444,7 @@ export const ClubVerbsPage: React.FC = () => {
   }, [searchQuery, lengthFilter, codexTier]);
 
   return (
-    <div ref={racine} className="min-h-screen bg-slate-50 text-lexis-slate pb-20">
+    <div ref={racine} className={activeTab === 'plateau' ? 'h-full flex flex-col bg-slate-50 text-lexis-slate' : 'min-h-screen bg-slate-50 text-lexis-slate pb-20'}>
       {/* Toast Flottant de Déblocage de Badge */}
       <AnimatePresence>
         {badgeToast && (
@@ -1458,7 +1471,7 @@ export const ClubVerbsPage: React.FC = () => {
       </AnimatePresence>
 
       {/* Header FAIZERS Club */}
-      <div className="bg-white/95 border-b border-slate-200 sticky top-0 z-20 shadow-sm backdrop-blur-md">
+      <div className="shrink-0 bg-white/95 border-b border-slate-200 sticky top-0 z-20 shadow-sm backdrop-blur-md">
         <div className="max-w-6xl mx-auto px-3 sm:px-4 py-2 sm:py-3.5 flex items-center justify-between gap-2">
           {/* Logo & Title */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -1662,6 +1675,25 @@ export const ClubVerbsPage: React.FC = () => {
           </button>
 
           <button
+            data-testid="club-tab-plateau"
+            onClick={() => setActiveTab('plateau')}
+            className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
+              activeTab === 'plateau'
+                ? 'text-emerald-700 bg-emerald-50'
+                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+            }`}
+          >
+            <Swords className="w-4 h-4 shrink-0" />
+            <span>Training</span>
+            {activeTab === 'plateau' && (
+              <motion.div
+                layoutId="activeTabUnderline"
+                className="absolute bottom-0 left-0 right-0 h-0.5 bg-emerald-600 rounded-full"
+              />
+            )}
+          </button>
+
+          <button
             onClick={() => setActiveTab('codex')}
             className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
               activeTab === 'codex'
@@ -1680,24 +1712,6 @@ export const ClubVerbsPage: React.FC = () => {
             )}
           </button>
 
-          <button
-            onClick={() => setActiveTab('guide')}
-            className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
-              activeTab === 'guide'
-                ? 'text-emerald-700 bg-emerald-50'
-                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
-            }`}
-          >
-            <GraduationCap className="w-4 h-4 shrink-0" />
-            <span className="hidden xl:inline">Guide des marques</span>
-            <span className="xl:hidden">Guide</span>
-            {activeTab === 'guide' && (
-              <motion.div
-                layoutId="activeTabUnderline"
-                className="absolute bottom-0 left-0 right-0 h-0.5 bg-emerald-600 rounded-full"
-              />
-            )}
-          </button>
         </div>
       </div>
 
@@ -1856,8 +1870,28 @@ export const ClubVerbsPage: React.FC = () => {
         onClose={() => setCelebrationOpen(false)}
       />
 
+      {/* Onglet Training : le plateau prend toute la hauteur sous l'en-tete */}
+      {activeTab === 'plateau' && (
+        <div className="flex-1 min-h-0" data-testid="club-training">
+          <Suspense fallback={null}>
+            <TrainingPage
+              key={profile?.slug || 'invite'}
+              modeFixe="verbes"
+              versLeClub={() => {
+                if (!profile) {
+                  setIsAuthModalOpen(true);
+                  return;
+                }
+                setActiveTab('training');
+                setScreenMode('selector');
+              }}
+            />
+          </Suspense>
+        </div>
+      )}
+
       {/* Contenu Principal */}
-      <div className="max-w-5xl mx-auto px-4 py-6">
+      <div className={activeTab === 'plateau' ? 'hidden' : 'max-w-5xl mx-auto px-4 py-6'}>
         <ChallengePreviewTools
           slug={profile?.slug || ''}
           displayName={profile?.displayName || ''}
@@ -2970,6 +3004,14 @@ export const ClubVerbsPage: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            <AvancementTraining
+              cle="verbes"
+              noms={Object.fromEntries(leaderboard.map((p) => [p.slug, p.displayName]))}
+              moi={profile?.slug}
+              ton="emerald"
+              onOuvrir={() => setActiveTab('plateau')}
+            />
 
             {/* Cette semaine au club (calculé depuis le fil d'activité) */}
             <WeeklyClubPanel

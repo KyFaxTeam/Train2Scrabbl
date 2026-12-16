@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Swords, BarChart2, Compass, Flame, Diamond, Sparkles } from 'lucide-react';
+import { BarChart2, Compass, Flame, Diamond, Sparkles } from 'lucide-react';
 import { clsx } from 'clsx';
 
 export const MobileNav: React.FC = () => {
@@ -8,7 +8,6 @@ export const MobileNav: React.FC = () => {
 
     const navItems = [
         { path: '/arena', icon: Compass, label: 'Arena' },
-        { path: '/training', icon: Swords, label: 'Train' },
         { path: '/verbs', icon: Flame, label: 'Verbes' },
         { path: '/cheres', icon: Diamond, label: 'Chères' },
         { path: '/scrabbles', icon: Sparkles, label: 'Scrabbles' },

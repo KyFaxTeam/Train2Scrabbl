@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useMemo, Suspense, lazy } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import {
@@ -22,7 +22,6 @@ import {
   Zap,
   Lock,
   Crown,
-  GraduationCap,
   Target,
   Trash2,
   Bookmark,
@@ -48,12 +47,17 @@ import {
 import { addXP as addXPToDb, updateStreak } from '../services/learningStore';
 import { JaugeClub, useHautDePage } from '../components/Club/JaugeClub';
 import { CodexFiches } from '../components/Codex/CodexDense';
+import { AvancementTraining } from '../components/Club/AvancementTraining';
 import { VerbRack } from '../components/Verbs/VerbRack';
 import { VerbAnswerInput } from '../components/Verbs/VerbAnswerInput';
 import { playCeremony } from '../utils/ceremonySound';
 import { feedbackSoundEnabled, registerSoundContext } from '../utils/verbFeedbackSound';
 
-type TabMode = 'training' | 'team' | 'blacklisted' | 'codex' | 'guide';
+type TabMode = 'training' | 'team' | 'blacklisted' | 'codex' | 'guide' | 'plateau';
+
+// Le plateau du Training ne se telecharge qu'a l'ouverture de son onglet
+const TrainingPage = lazy(() => import('./TrainingPage'));
+const MODE_DU_PROGRAMME = { cheres: 'cheres', sept: 'libre', longs: 'longs' } as const;
 type ScreenMode = 'selector' | 'quiz' | 'summary';
 
 const CERT_PASS_SCORE = 30;
@@ -246,7 +250,16 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
   const [profile, setProfile] = useState<PlayerExpensiveProfile | null>(null);
 
   // Navigation
-  const [activeTab, setActiveTab] = useState<TabMode>('training');
+  const [activeTab, setActiveTab] = useState<TabMode>(() =>
+    new URLSearchParams(window.location.search).get('vue') === 'plateau' ? 'plateau' : 'training'
+  );
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  // Lien vers l'onglet Training : ?vue=plateau (ancienne page /training comprise)
+  const location = useLocation();
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get('vue') === 'plateau') setActiveTab('plateau');
+  }, [location.search]);
   const racine = useHautDePage(activeTab);
   const [screenMode, setScreenMode] = useState<ScreenMode>('selector');
   const [selectedBatch, setSelectedBatch] = useState<number>(0);
@@ -295,7 +308,8 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
   useEffect(() => {
     const trimmed = playerName.trim();
     if (!trimmed) {
-      setIsAuthModalOpen(true);
+      // Le Training se joue sans compte : pas de fenetre de pseudo en y arrivant
+      if (activeTabRef.current !== 'plateau') setIsAuthModalOpen(true);
       setProfile(null);
       return;
     }
@@ -850,7 +864,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
   }, [screenMode, isPaused, awayPaused, showSolution, currentIndex]);
 
   return (
-    <div ref={racine} className={`club-${cle} min-h-screen bg-slate-50/60 text-slate-800 pb-16 selection:bg-club-100`}>
+    <div ref={racine} className={`club-${cle} ${activeTab === 'plateau' ? 'h-full flex flex-col' : 'min-h-screen pb-16'} bg-slate-50/60 text-slate-800 selection:bg-club-100`}>
       {/* Modal d'authentification partagée */}
       <AnimatePresence>
         {isAuthModalOpen && (
@@ -934,7 +948,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
       </AnimatePresence>
 
       {/* En-tête collant identique à Verbes Club */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-sm">
+      <header className="shrink-0 sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-sm">
         <div className="max-w-6xl mx-auto px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-club-600 to-club-fin-700 text-white flex items-center justify-center shadow-sm shrink-0">
@@ -1008,14 +1022,15 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
               short: 'Bêtes',
               badge: profile?.blacklistedVerbs?.length || 0,
             },
+            { id: 'plateau' as TabMode, icon: Swords, label: 'Training', short: 'Training' },
             { id: 'codex' as TabMode, icon: BookOpen, label: scrabbles ? 'Codex' : 'Codex Lettres Chères', short: 'Codex' },
-            { id: 'guide' as TabMode, icon: GraduationCap, label: 'Guide & Stratégie', short: 'Guide' },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
+                data-testid={`club-tab-${tab.id}`}
                 onClick={() => {
                   setActiveTab(tab.id);
                   if (tab.id === 'training') setScreenMode('selector');
@@ -1066,8 +1081,17 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
         </div>
       </header>
 
+      {/* Onglet Training : le plateau prend toute la hauteur sous l'en-tete */}
+      {activeTab === 'plateau' && (
+        <div className="flex-1 min-h-0" data-testid="club-training">
+          <Suspense fallback={null}>
+            <TrainingPage key={profile?.slug || 'invite'} modeFixe={MODE_DU_PROGRAMME[cle]} />
+          </Suspense>
+        </div>
+      )}
+
       {/* Contenu principal */}
-      <div className="max-w-5xl mx-auto px-4 py-6">
+      <div className={activeTab === 'plateau' ? 'hidden' : 'max-w-5xl mx-auto px-4 py-6'}>
         {scrabbles && screenMode === 'selector' && (
           <nav aria-label="Longueur des scrabbles" className="mb-5 grid grid-cols-2 gap-1 rounded-2xl bg-slate-200/70 p-1 text-sm font-black sm:inline-grid">
             {([['sept', '/scrabbles', '7 lettres'], ['longs', '/scrabbles/8', '8 lettres et +']] as const).map(([c, to, label]) => (
@@ -1959,6 +1983,13 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
               )}
             </section>
 
+            <AvancementTraining
+              cle={cle}
+              noms={Object.fromEntries(leaderboard.map((m) => [m.slug, m.displayName]))}
+              moi={profile?.slug}
+              onOuvrir={() => setActiveTab('plateau')}
+            />
+
             <JaugeClub
               conquis={clubMasterConquered}
               total={MASTER_TIER_WORDS}
@@ -2276,9 +2307,9 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                   Palier 1 terminé.
                 </li>
                 <li>
-                  • <strong>Entraînement plateau intégré :</strong> l’onglet <em>Chères</em> dans{' '}
+                  • <strong>Entraînement plateau intégré :</strong> l’onglet{' '}
                   <Link
-                    to="/training?mode=cheres"
+                    to={programme.plateau}
                     className="text-club-300 underline font-bold inline-flex items-center gap-0.5"
                   >
                     Training <ChevronRight className="w-3 h-3" />

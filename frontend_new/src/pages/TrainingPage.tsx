@@ -90,7 +90,14 @@ interface PlayResult {
     coup: { word: string; row: number; col: number; direction: 'H' | 'V' };
 }
 
-const TrainingPage: React.FC = () => {
+interface TrainingPageProps {
+    /** Ouvert dans l'onglet Training d'un club : la categorie est celle du club. */
+    modeFixe?: TrainingMode;
+    /** Verbes sans pseudo ou sans lot joue : le club ouvre son pseudo ou ses lots. */
+    versLeClub?: () => void;
+}
+
+const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => {
     const { recordTestResult, sessionCorrectStreak, userProgress, startSession, endSession } = useLearningStore();
 
     const [puzzles, setPuzzles] = useState<Puzzle[]>([]);
@@ -137,13 +144,18 @@ const TrainingPage: React.FC = () => {
     const resolvingPuzzle = useRef(false);
     const location = useLocation();
     const isChallengeOver = Date.now() >= CHALLENGE_END_MS;
-    const [mode, setMode] = useState<TrainingMode>(() => modeInitial(location.search));
+    const [mode, setMode] = useState<TrainingMode>(() => modeFixe ?? modeInitial(location.search));
     const pseudo = useMemo(() => pseudoCourant(), []);
     const slug = useMemo(() => (pseudo ? firebaseVerbsService.slugify(pseudo) : ''), [pseudo]);
     // Training CAP 125 : uniquement les verbes rates dans les lots du defi
     const cap = useCapTraining(slug);
     const capRef = useRef(cap);
     useEffect(() => { capRef.current = cap; });
+
+    // L'ancienne adresse /training ramene au dernier club ou l'on s'est entraine
+    useEffect(() => {
+        if (modeFixe) try { localStorage.setItem(MODE_KEY, modeFixe); } catch { /* sans consequence */ }
+    }, [modeFixe]);
 
     // Si le challenge est terminé, on bascule automatiquement le mode hors de 'cap'
     useEffect(() => {
@@ -835,7 +847,7 @@ const TrainingPage: React.FC = () => {
         return () => window.removeEventListener('keydown', onKey);
     });
 
-    const boutonsMode = (
+    const boutonsMode = modeFixe ? null : (
         <div role="tablist" aria-label="Mode d'entraînement" className="flex bg-slate-100 rounded-full p-0.5 text-xs font-bold shrink-0">
             {(cap.member && !isChallengeOver
                 ? [['cap', 'CAP 125'], ['verbes', 'Verbes'], ['cheres', 'Lettres chères'], ['libre', '7 lettres'], ['longs', '8 et +']] as const
@@ -876,7 +888,7 @@ const TrainingPage: React.FC = () => {
             {voirMots && <MotsRevises onClose={() => setVoirMots(false)} />}
             {voirLots && CLE_DU_MODE[mode] && <ChoixDuLot cle={CLE_DU_MODE[mode]!} slug={slug} onChoisir={commencerRevue} onClose={() => setVoirLots(false)} onVoirMots={() => { setVoirLots(false); setVoirMots(true); }} />}
             {(mode === 'cheres' && voirBilan) && <div className="shrink-0 flex items-center gap-2 border-b border-slate-200 bg-white px-3 h-11">
-                <h1 className="hidden lg:block text-lg font-bold text-slate-800 mr-1">Entraînement</h1>
+                {!modeFixe && <h1 className="hidden lg:block text-lg font-bold text-slate-800 mr-1">Entraînement</h1>}
                 {boutonsMode}
                 <button onClick={() => setVoirMots(true)} title="Mes mots révisés" aria-label="Mes mots révisés"
                     className="ml-auto p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors">
@@ -901,7 +913,7 @@ const TrainingPage: React.FC = () => {
                 </div>
                 <div className="max-w-sm space-y-1.5">
                     <h2 className="text-lg font-bold text-slate-800">
-                        {aucunVerbe.connecte ? 'Aucun verbe joué pour l’instant' : 'Connecte-toi dans Verbes Club'}
+                        {aucunVerbe.connecte ? 'Aucun verbe joué pour l’instant' : versLeClub ? 'Choisis ton pseudo' : 'Connecte-toi dans Verbes Club'}
                     </h2>
                     <p className="text-sm text-slate-500 leading-relaxed">
                         L’entraînement « Verbes du club » reprend les verbes de <strong>tes</strong> lots, jusqu’à celui où
@@ -910,18 +922,36 @@ const TrainingPage: React.FC = () => {
                     </p>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2 w-full max-w-xs sm:max-w-sm">
-                    <Link
-                        to="/verbs"
-                        className="flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 transition-colors"
-                    >
-                        Aller à Verbes Club
-                    </Link>
-                    <button
-                        onClick={() => changerMode('libre')}
-                        className="flex-1 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-sm hover:bg-slate-50 transition-colors"
-                    >
-                        Scrabbles libres
-                    </button>
+                    {versLeClub ? (
+                        <button
+                            onClick={versLeClub}
+                            className="flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 transition-colors"
+                        >
+                            {aucunVerbe.connecte ? 'Jouer un lot' : 'Choisir mon pseudo'}
+                        </button>
+                    ) : (
+                        <Link
+                            to="/verbs"
+                            className="flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 transition-colors"
+                        >
+                            Aller à Verbes Club
+                        </Link>
+                    )}
+                    {modeFixe ? (
+                        <Link
+                            to="/scrabbles?vue=plateau"
+                            className="flex-1 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-sm hover:bg-slate-50 transition-colors"
+                        >
+                            Scrabbles libres
+                        </Link>
+                    ) : (
+                        <button
+                            onClick={() => changerMode('libre')}
+                            className="flex-1 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-sm hover:bg-slate-50 transition-colors"
+                        >
+                            Scrabbles libres
+                        </button>
+                    )}
                 </div>
             </div>
         );
@@ -1090,7 +1120,7 @@ const TrainingPage: React.FC = () => {
             {/* En-tete */}
             <div className="bg-white/80 backdrop-blur-sm border-b border-slate-200/60 pl-3 pr-1.5 sm:px-4 h-11 flex justify-between items-center gap-2 z-30 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
-                    <h1 className="hidden lg:block text-lg font-bold text-slate-800 mr-1">Entraînement</h1>
+                    {!modeFixe && <h1 className="hidden lg:block text-lg font-bold text-slate-800 mr-1">Entraînement</h1>}
                     {boutonsMode}
                     <span className="hidden sm:inline text-xs text-slate-400 font-medium tabular-nums">
                         {currentPuzzleIndex + 1}/{puzzles.length}
