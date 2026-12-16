@@ -55,7 +55,7 @@ export interface EtatLot {
 export const cleMot = (mot: string) => mot.toUpperCase().replace(/[.#$[\]/]/g, '_');
 
 let db: Database | null = null;
-function base(): Database | null {
+export function base(): Database | null {
     if (db) return db;
     try {
         db = getDatabase(getApps().length ? getApp() : initializeApp(FIREBASE_CONFIG));
@@ -203,10 +203,58 @@ export async function noterGrilleDuLot(
 }
 
 /**
+ * Le lot sur lequel ouvrir le Training : la revision commencee le plus recemment,
+ * sinon le lot valide ou le joueur a le plus de Betes Noires et qu'il n'a pas
+ * encore revise. Null : rien a reviser (ou base injoignable), on melange.
+ * Sans les statistiques du club (1,1 Mo) : l'ouverture doit rester rapide.
+ */
+export async function lotAReviser(slug: string, cle: CleRevue): Promise<{ lot: number; etat: RevueLot | null } | null> {
+    const d = base();
+    if (!d || !slug) return null;
+    try {
+        const [p, r] = await Promise.all([
+            get(ref(d, `verb_mastery/${cle === 'verbes' ? '' : `${cle}_`}players/${slug}`)),
+            get(ref(d, `verb_mastery/lot_reviews/${slug}/${cle}`)),
+        ]);
+        const profil = p.val() as PlayerVerbProfile | null;
+        const revues = (r.val() ?? {}) as Record<string, RevueLot | null>;
+        const finie = (lot: number) => !!revues[lot]?.fin || restants(motsDuLot(cle, lot), revues[lot] ?? null).length === 0;
+
+        const derniere = (x: RevueLot) => Math.max(x.debut ?? 0, ...Object.values(x.trouves ?? {}));
+        const entamees = Object.entries(revues)
+            .filter((e): e is [string, RevueLot] => !!e[1]?.debut && !finie(Number(e[0])))
+            .sort(([, a], [, b]) => derniere(b) - derniere(a));
+        if (entamees.length > 0) return { lot: Number(entamees[0][0]), etat: entamees[0][1] };
+
+        const noires = new Set((profil?.blacklistedVerbs ?? []).map(cleMot));
+        const rates = [...new Set(profil?.validatedBatches ?? [])]
+            .map(lot => ({ lot, n: motsDuLot(cle, lot).filter(m => noires.has(cleMot(m))).length }))
+            .filter(x => x.n > 0 && !finie(x.lot))
+            .sort((a, b) => b.n - a.n || a.lot - b.lot);
+        return rates.length > 0 ? { lot: rates[0].lot, etat: null } : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
  * Les statistiques de test du club (1,1 Mo pour les verbes) : gardees dix
  * minutes, pour ne pas les retelecharger a chaque ouverture du choix de lot.
  */
 const cacheStats = new Map<string, { quand: number; stats: Promise<WordStatsTree | null> }>();
+
+/** Historique des tirages de la categorie, mot par mot et par joueur. */
+export function statsDesMots(cle: CleRevue): Promise<WordStatsTree | null> {
+    const chemin = `verb_mastery/${cle === 'verbes' ? '' : `${cle}_`}word_stats`;
+    const enCache = cacheStats.get(chemin);
+    if (enCache && Date.now() - enCache.quand <= 10 * 60_000) return enCache.stats;
+    const d = base();
+    const stats = d
+        ? get(ref(d, chemin)).then(s => (s.exists() ? (s.val() as WordStatsTree) : null)).catch(() => null)
+        : Promise.resolve(null);
+    cacheStats.set(chemin, { quand: Date.now(), stats });
+    return stats;
+}
 
 /**
  * Tous les lots d'une categorie pour ce joueur : ou il en est a l'apprentissage,
@@ -224,14 +272,9 @@ export async function etatDesLots(slug: string, cle: CleRevue): Promise<EtatLot[
             return null;
         }
     };
-    const cheminStats = `verb_mastery/${prefixe}word_stats`;
-    const enCache = cacheStats.get(cheminStats);
-    if (!enCache || Date.now() - enCache.quand > 10 * 60_000) {
-        cacheStats.set(cheminStats, { quand: Date.now(), stats: lire<WordStatsTree>(cheminStats) });
-    }
     const [profil, stats, revues] = await Promise.all([
         lire<PlayerVerbProfile>(`verb_mastery/${prefixe}players/${slug}`),
-        cacheStats.get(cheminStats)!.stats,
+        statsDesMots(cle),
         lire<Record<string, RevueLot>>(`verb_mastery/lot_reviews/${slug}/${cle}`),
     ]);
 

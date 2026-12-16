@@ -12,12 +12,14 @@ import { getVerbFacts } from '../Verbs/verbFacts';
  */
 const PAR_VAGUE = 300;
 
-function ListeDense<T extends { word: string; length: number }>({ items, colonnes, ligne, detail, etat }: {
+function ListeDense<T extends { word: string; length: number }>({ items, colonnes, ligne, detail, etat, toutOuvert = false }: {
   items: T[];
   colonnes: string;
   ligne: (item: T) => React.ReactNode;
   detail: (item: T) => React.ReactNode;
   etat?: (item: T) => React.ReactNode;
+  /** Un lot a apprendre : tous les details ouverts ; le toucher referme. */
+  toutOuvert?: boolean;
 }) {
   const [combien, setCombien] = useState(items.length < PAR_VAGUE * 1.5 ? items.length : PAR_VAGUE);
   const [ouvert, setOuvert] = useState<string | null>(null);
@@ -52,13 +54,13 @@ function ListeDense<T extends { word: string; length: number }>({ items, colonne
           )}
           <ul className={`grid grid-flow-row-dense gap-x-3 ${colonnes}`}>
             {g.mots.map((item) => {
-              const deplie = ouvert === item.word;
+              const deplie = toutOuvert !== (ouvert === item.word);
               return (
                 <li key={item.word} className={`min-w-0 ${deplie ? 'col-span-full my-1 rounded-lg bg-club-50' : 'border-b border-slate-100'}`}>
                   <button
                     type="button"
                     aria-expanded={deplie}
-                    onClick={() => setOuvert(deplie ? null : item.word)}
+                    onClick={() => setOuvert(ouvert === item.word ? null : item.word)}
                     className="flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm leading-tight hover:bg-club-50"
                   >
                     {ligne(item)}
@@ -90,11 +92,13 @@ export const CodexFiches: React.FC<{
   valides: Set<string>;
   betes: Set<string>;
   onToggleBete: (word: string) => void;
-}> = ({ fiches, valides, betes, onToggleBete }) => {
+  toutOuvert?: boolean;
+}> = ({ fiches, valides, betes, onToggleBete, toutOuvert }) => {
   const scrabbles = Boolean(fiches[0]?.mots);
   return (
     <ListeDense
       items={fiches}
+      toutOuvert={toutOuvert}
       colonnes={scrabbles ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'}
       ligne={(f) => f.mots ? (
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
@@ -156,9 +160,11 @@ export const CodexFiches: React.FC<{
 };
 
 /** Codex Verbes : le verbe, sa nature, ses rallonges, puis le sens sur la meme ligne. */
-export const CodexVerbes: React.FC<{ verbes: VerbEntry[] }> = ({ verbes }) => (
+export const CodexVerbes: React.FC<{ verbes: VerbEntry[]; betes?: Set<string>; toutOuvert?: boolean }> = ({ verbes, betes, toutOuvert }) => (
   <ListeDense
     items={verbes}
+    toutOuvert={toutOuvert}
+    etat={(v) => betes?.has(v.word) && <BookmarkCheck className="h-3.5 w-3.5 shrink-0 text-rose-600" aria-label="Bête Noire" />}
     colonnes="grid-cols-1 md:grid-cols-2"
     ligne={(v) => {
       const f = getVerbFacts(v.word, v.details);

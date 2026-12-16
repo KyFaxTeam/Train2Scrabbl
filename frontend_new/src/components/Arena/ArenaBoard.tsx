@@ -1,8 +1,11 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef } from 'react';
 import { clsx } from 'clsx';
 import { BOARD_SIZE, getBonusType } from '../../constants';
 import { BoardTile } from './BoardTile';
 import { ArrowRight, ArrowDown } from 'lucide-react';
+
+/** La case ou ira la prochaine lettre, et le sens dans lequel on avance ensuite. */
+export interface Curseur { row: number; col: number; direction: 'H' | 'V' }
 
 interface ArenaBoardProps {
     initialTiles: { row: number; col: number; char: string }[];
@@ -13,8 +16,11 @@ interface ArenaBoardProps {
      */
     solutionTiles?: { row: number; col: number; char: string }[];
     onCellClick: (row: number, col: number) => void;
-    onTilePlace?: (char: string, row: number, col: number) => void;
-    onTileRemove?: (row: number, col: number) => void;
+    curseur: Curseur | null;
+    onCurseur: (c: Curseur) => void;
+    /** Clavier : une lettre a poser au curseur, ou la precedente a reprendre. */
+    onLettre: (char: string) => void;
+    onEffacer: () => void;
     onDropTile?: (rackId: number, row: number, col: number) => void;
     /** Sans plafond de 520 px : le parent fixe la taille (l'entrainement ajuste le plateau a l'espace libre). */
     fluid?: boolean;
@@ -41,64 +47,38 @@ export const ArenaBoard: React.FC<ArenaBoardProps> = ({
     placedTiles,
     solutionTiles,
     onCellClick,
-    onTilePlace,
-    onTileRemove,
+    curseur,
+    onCurseur,
+    onLettre,
+    onEffacer,
     onDropTile,
     fluid = false,
     onPlacedTouchStart,
     scoreBadge
 }) => {
-    const [activeCell, setActiveCell] = useState<{ r: number, c: number } | null>(null);
-    const [direction, setDirection] = useState<'H' | 'V'>('H');
     const [dragOverCell, setDragOverCell] = useState<{ r: number, c: number } | null>(null);
     const boardRef = useRef<HTMLDivElement>(null);
 
     const handleCellClick = (r: number, c: number) => {
-        if (activeCell?.r === r && activeCell?.c === c) {
-            setDirection(prev => prev === 'H' ? 'V' : 'H');
-        } else {
-            setActiveCell({ r, c });
-        }
         onCellClick(r, c);
-        boardRef.current?.focus();
+        boardRef.current?.focus({ preventScroll: true });
     };
 
-    // Keyboard navigation & typing
-    const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-        if (!activeCell) return;
-
-        const { r, c } = activeCell;
-        let nextR = r;
-        let nextC = c;
-
-        switch (e.key) {
-            case 'ArrowUp': nextR = Math.max(0, r - 1); break;
-            case 'ArrowDown': nextR = Math.min(BOARD_SIZE - 1, r + 1); break;
-            case 'ArrowLeft': nextC = Math.max(0, c - 1); break;
-            case 'ArrowRight': nextC = Math.min(BOARD_SIZE - 1, c + 1); break;
-            case 'Backspace':
-                if (onTileRemove) {
-                    onTileRemove(r, c);
-                    if (direction === 'H') nextC = Math.max(0, c - 1);
-                    else nextR = Math.max(0, r - 1);
-                }
-                break;
-            default:
-                if (e.key.length === 1 && e.key.match(/[a-zA-Z]/)) {
-                    if (onTilePlace) {
-                        onTilePlace(e.key.toUpperCase(), r, c);
-                        if (direction === 'H') nextC = Math.min(BOARD_SIZE - 1, c + 1);
-                        else nextR = Math.min(BOARD_SIZE - 1, r + 1);
-                    }
-                }
-                break;
-        }
-
-        if (nextR !== r || nextC !== c) {
-            setActiveCell({ r: nextR, c: nextC });
-            e.preventDefault();
-        }
-    }, [activeCell, direction, onTilePlace, onTileRemove]);
+    const handleKeyDown = (e: React.KeyboardEvent) => {
+        if (!curseur || e.ctrlKey || e.metaKey || e.altKey) return;
+        const { row, col, direction } = curseur;
+        const aller = (r: number, c: number) => onCurseur(
+            { row: Math.max(0, Math.min(BOARD_SIZE - 1, r)), col: Math.max(0, Math.min(BOARD_SIZE - 1, c)), direction }
+        );
+        if (e.key === 'ArrowUp') aller(row - 1, col);
+        else if (e.key === 'ArrowDown') aller(row + 1, col);
+        else if (e.key === 'ArrowLeft') aller(row, col - 1);
+        else if (e.key === 'ArrowRight') aller(row, col + 1);
+        else if (e.key === 'Backspace') onEffacer();
+        else if (/^[a-zA-Z]$/.test(e.key)) onLettre(e.key.toUpperCase());
+        else return;
+        e.preventDefault();
+    };
 
     // Drag & drop handlers for cells
     const handleDragOver = (e: React.DragEvent, r: number, c: number) => {
@@ -129,7 +109,7 @@ export const ArenaBoard: React.FC<ArenaBoardProps> = ({
         const solutionTile = solutionTiles?.find(t => t.row === row && t.col === col);
         const tile = solutionTile || initialTile || placedTile;
 
-        const isActive = activeCell?.r === row && activeCell?.c === col;
+        const isActive = curseur?.row === row && curseur?.col === col;
         const isDragTarget = dragOverCell?.r === row && dragOverCell?.c === col;
         const bonusKey = isCenter && !bonus ? 'CENTER' : bonus;
 
@@ -143,6 +123,7 @@ export const ArenaBoard: React.FC<ArenaBoardProps> = ({
             <div
                 key={`${row}-${col}`}
                 data-cell={`${row}-${col}`}
+                data-curseur={isActive ? curseur.direction : undefined}
                 onClick={() => handleCellClick(row, col)}
                 onDragOver={(e) => handleDragOver(e, row, col)}
                 onDragLeave={handleDragLeave}
@@ -158,13 +139,13 @@ export const ArenaBoard: React.FC<ArenaBoardProps> = ({
             >
                 {/* Direction indicator */}
                 {isActive && !tile && (
-                    <div className="absolute inset-0 flex items-center justify-center opacity-25 pointer-events-none">
-                        {direction === 'H' ? <ArrowRight size={14} /> : <ArrowDown size={14} />}
+                    <div className="absolute inset-0 flex items-center justify-center text-amber-700 pointer-events-none">
+                        {curseur.direction === 'H' ? <ArrowRight className="w-[62%] h-[62%]" strokeWidth={2.5} /> : <ArrowDown className="w-[62%] h-[62%]" strokeWidth={2.5} />}
                     </div>
                 )}
 
                 {/* Bonus label — minimal */}
-                {!tile && bonusKey && (
+                {!tile && !isActive && bonusKey && (
                     <span className={clsx(
                         "text-[1.7cqw] font-semibold uppercase tracking-wide pointer-events-none leading-none",
                         isCenter ? 'text-[3.6cqw] opacity-60' : 'opacity-50',

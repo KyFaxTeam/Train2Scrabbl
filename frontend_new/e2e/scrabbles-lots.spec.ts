@@ -26,7 +26,9 @@ for (const { cle, url, lettres } of [
     test(`${cle} : lot au format Lettres cheres, certification 30/30, lot suivant ouvert`, async ({ page }) => {
         test.setTimeout(180_000);
         const erreurs = await entrer(page, url);
-        await expect(page.getByTestId('tirage-card')).toHaveCount(30);
+        await page.getByTestId('lot-apprendre').click();
+        await expect(page.getByTestId('codex-dense').locator('li')).toHaveCount(30);
+        await page.getByTestId('codex-lot-retour').click();
         await expect(page.getByRole('button', { name: /Lancer la Certification/ })).toBeVisible();
         const lot = await solutions(page, cle);
 
@@ -47,7 +49,7 @@ for (const { cle, url, lettres } of [
         }
         await expect(page.getByText(/Lot n°1 validé/)).toBeVisible();
         await page.getByRole('button', { name: /Passer au Lot n°2/ }).click();
-        await expect(page.getByText(/Composition du Lot n°2/)).toBeVisible();
+        await expect(page.getByText(/Lot n°2 sur/)).toBeVisible();
         expect(erreurs).toEqual([]);
     });
 }
@@ -64,7 +66,7 @@ test('un tirage passe : les mots s’affichent et on enchaine', async ({ page })
 test('le programme Lettres cheres garde son format', async ({ page }) => {
     await entrer(page, '/cheres');
     await expect(page.getByText('Programme de 30 mots Lettres Chères')).toBeVisible();
-    await expect(page.getByText(/Composition du Lot n°1 \(30 mots\)/)).toBeVisible();
+    await expect(page.getByTestId('lot-apprendre')).toContainText('Les 30 mots');
     await page.getByRole('button', { name: /Lancer la Certification/ }).click();
     await expect(page.getByTestId('verb-rack')).toBeVisible();
     await expect(page.getByTestId('lettres-posees')).toHaveCount(0);
@@ -83,6 +85,8 @@ test('plateau 8 et + : sept jetons, un mot de 8 lettres ou plus, solution visibl
 
 test('fiches de 7 : la 8e lettre et ses mots, memes mots que l’Arena', async ({ page }) => {
     const erreurs = await entrer(page, '/scrabbles');
+    await page.getByTestId('lot-apprendre').click();
+    await page.getByRole('button', { name: 'Tout déplier' }).click();
     const ext = page.getByTestId('extensions');
     await expect(ext).toHaveCount(30);
     const tirages: string[] = (await solutions(page, 'sept')).map((f: { word: string }) => tri(f.word));

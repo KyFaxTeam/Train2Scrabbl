@@ -71,7 +71,7 @@ export const noterExercice = (e: Omit<ExerciceJoue, 'date'>): void => {
  * Le journal du joueur : celui en base sous son pseudo, complete par celui de
  * l'appareil (les grilles jouees avant la synchronisation, ou sans connexion).
  */
-const journalComplet = async (): Promise<ExerciceJoue[]> => {
+export const journalComplet = async (): Promise<ExerciceJoue[]> => {
     const local = lireHistorique();
     const distant = await lireJournal<ExerciceJoue>(slugCourant());
     const vus = new Set(distant.map(e => `${e.date}|${e.mot}`));

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { clsx } from 'clsx';
-import { BookOpenCheck, CheckCircle2, ChevronDown, Layers, Loader2, Lock, Sparkles, X } from 'lucide-react';
+import { BookOpenCheck, CheckCircle2, ChevronDown, Layers, Loader2, Lock, Shuffle, Sparkles, X } from 'lucide-react';
 import {
     etatDesLots, premierCoup, restants, NOM_CATEGORIE, type CleRevue, type EtatLot,
 } from '../../services/trainingProgressService';
@@ -74,7 +74,9 @@ export const ChoixDuLot: React.FC<{
     onChoisir: (e: EtatLot) => void;
     onClose: () => void;
     onVoirMots: () => void;
-}> = ({ cle, slug, onChoisir, onClose, onVoirMots }) => {
+    /** Un lot est en revision : revenir aux grilles melangees. */
+    onLibre?: () => void;
+}> = ({ cle, slug, onChoisir, onClose, onVoirMots, onLibre }) => {
     const [etats, setEtats] = useState<EtatLot[] | null>(null);
     const [voirTous, setVoirTous] = useState(false);
 
@@ -126,6 +128,11 @@ export const ChoixDuLot: React.FC<{
                         <button onClick={onVoirMots} data-testid="choix-lot-mes-mots" className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:underline">
                             <BookOpenCheck className="h-3.5 w-3.5" /> Mes mots révisés
                         </button>
+                        {onLibre && (
+                            <button onClick={onLibre} data-testid="choix-lot-libre" className="ml-4 mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:underline">
+                                <Shuffle className="h-3.5 w-3.5" /> Quitter le lot, tout mélanger
+                            </button>
+                        )}
                     </div>
                     <button onClick={onClose} aria-label="Fermer" className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
                         <X className="h-5 w-5" />

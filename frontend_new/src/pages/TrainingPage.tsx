@@ -13,15 +13,17 @@ import { CheresBilan, CheresIntro } from '../components/Training/CheresUi';
 import { MotsRevises } from '../components/Training/MotsRevises';
 import { ChoixDuLot } from '../components/Training/ChoixDuLot';
 import {
-    appliquerIssue, noterGrilleDuLot, premierCoup, restants, CLE_DU_MODE,
+    appliquerIssue, lireRevue, lotAReviser, motsDuLot, noterGrilleDuLot, premierCoup, restants, CLE_DU_MODE,
     type CleRevue, type EtatLot, type IssueGrille, type RevueLot,
 } from '../services/trainingProgressService';
+import { choisirMelange, garderSession, lireSession, melangeChoisi, marquerFinie, oublierSession, type SessionTraining } from '../services/trainingSession';
 import { PROGRAMMES } from '../data/programmesClub';
 import { noterExercice } from '../services/trainingHistory';
 import { MoveChecker } from '../engine/services/MoveChecker';
 import { LETTRES_CHERES, introCheresVue, leconDuTop, marquerIntroCheresVue, type LigneBilan } from '../components/Training/cheres';
 import { EngineWorkerClient, type InitProgress, type MoveReview } from '../engine/WorkerClient';
-import { ArenaBoard } from '../components/Arena/ArenaBoard';
+import { ArenaBoard, type Curseur } from '../components/Arena/ArenaBoard';
+import { BOARD_SIZE } from '../constants';
 import { useLearningStore } from '../store/useLearningStore';
 import { XPFeedback } from '../components/Learning/XPFeedback';
 import { useTouchDragDrop } from '../hooks/useTouchDragDrop';
@@ -104,6 +106,8 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     const [currentPuzzleIndex, setCurrentPuzzleIndex] = useState(0);
     const [placedTiles, setPlacedTiles] = useState<{ row: number; col: number; char: string; rackId: number }[]>([]);
     const [selectedRackTile, setSelectedRackTile] = useState<number | null>(null);
+    /** Case choisie sur le plateau : les lettres touchees ensuite s'y posent l'une apres l'autre. */
+    const [curseur, setCurseur] = useState<Curseur | null>(null);
     const [rackTiles, setRackTiles] = useState<{ char: string; id: number; used: boolean }[]>([]);
     const [feedback, setFeedback] = useState<'idle' | 'checking' | 'refused' | 'alternative' | 'success' | 'error'>('idle');
     const [refusal, setRefusal] = useState<string | null>(null);
@@ -142,6 +146,8 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     const annonceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const batchToken = useRef(0);
     const resolvingPuzzle = useRef(false);
+    /** Derniere grille enregistree (trouvee, ratee ou passee) : elle ne se rejoue pas au retour. */
+    const grilleFinie = useRef<string | null>(null);
     const location = useLocation();
     const isChallengeOver = Date.now() >= CHALLENGE_END_MS;
     const [mode, setMode] = useState<TrainingMode>(() => modeFixe ?? modeInitial(location.search));
@@ -238,6 +244,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         });
         setRackTiles(prev => prev.map(t => t.id === rackId ? { ...t, used: true } : t));
         setSelectedRackTile(null);
+        setCurseur(null);
         effacerRefus();
     }, [puzzles, currentPuzzleIndex, placedTiles, rackTiles, revealSolution]);
 
@@ -276,8 +283,57 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     useEffect(() => {
         startSession();
         // Le mode CAP attend le training du joueur (effet suivant)
-        if (mode !== 'cap') startNewBatch();
-        return () => { endSession(); };
+        if (mode !== 'cap' && !ouvrirLotDemande() && !reprendre(mode)) lancer(mode);
+        return () => {
+            sauver();
+            batchToken.current++; // les grilles encore en calcul n'interessent plus personne
+            endSession();
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    // La session en cours, telle qu'affichee. Dans un ref : le demontage et la
+    // mise en veille du telephone lisent la derniere, pas celle de leur fermeture.
+    const aGarder = useRef<{ mode: TrainingMode; debut: number; session: Omit<SessionTraining, 'ecoule' | 'finie'> } | null>(null);
+    useEffect(() => {
+        aGarder.current = puzzles.length === 0 ? null : {
+            mode, debut: puzzleStartTime,
+            session: {
+                puzzles, index: currentPuzzleIndex, poses: placedTiles, chevalet: rackTiles,
+                solutionVue: revealSolution, correction, monCoup, bilan, voirBilan, serie: sessionCorrectStreak,
+                revue: revue && { cle: revue.cle, lot: revue.lot, etat: revue.etat },
+            },
+        };
+    });
+    const sauver = () => {
+        const g = aGarder.current;
+        if (!g) return;
+        garderSession(slug, g.mode, {
+            ...g.session,
+            ecoule: Date.now() - g.debut,
+            finie: grilleFinie.current === g.session.puzzles[g.session.index]?.id,
+        });
+    };
+    useEffect(() => {
+        sauver();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [puzzles, currentPuzzleIndex, placedTiles, rackTiles, revealSolution, correction, monCoup, bilan, voirBilan, revue, sessionCorrectStreak]);
+
+    // Ecran eteint ou autre application : on garde la grille, et le chrono s'arrete
+    useEffect(() => {
+        let parti = 0;
+        const onVisibilite = () => {
+            if (document.hidden) {
+                parti = Date.now();
+                sauver();
+            } else if (parti) {
+                const absence = Date.now() - parti;
+                parti = 0;
+                setPuzzleStartTime(t => t + absence);
+            }
+        };
+        document.addEventListener('visibilitychange', onVisibilite);
+        return () => document.removeEventListener('visibilitychange', onVisibilite);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -293,6 +349,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     const setupPuzzle = (puzzle: Puzzle) => {
         resolvingPuzzle.current = false;
         setPlacedTiles([]);
+        setCurseur(null);
         setFeedback('idle');
         effacerRefus();
         setRevealSolution(false);
@@ -312,7 +369,60 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         if (m === 'cap') capLance.current = true;
         majRevue(null);
         setRevueFinie(false);
-        startNewBatch(m, null);
+        if (!reprendre(m)) lancer(m);
+    };
+
+    /**
+     * Retrouver la grille laissee en changeant d'onglet, avec ses jetons poses.
+     * Faux s'il n'y a rien a reprendre.
+     */
+    const reprendre = (m: TrainingMode): boolean => {
+        const s = lireSession(slug, m);
+        if (!s) return false;
+        const r = s.revue && { ...s.revue, mots: motsDuLot(s.revue.cle, s.revue.lot) };
+        majRevue(r);
+        if (r) {
+            // Le lot a pu avancer sur un autre appareil
+            void lireRevue(slug, r.cle, r.lot).then(etat => {
+                const cur = revueRef.current;
+                if (etat && cur && cur.cle === r.cle && cur.lot === r.lot) majRevue({ ...cur, etat });
+            });
+        }
+        if (s.puzzles.length === 0) {
+            startNewBatch(m, r);
+            return true;
+        }
+
+        // Grille deja enregistree, joueur parti avant d'enchainer : on passe a la suivante
+        const aPasser = s.finie && !s.solutionVue && !s.voirBilan;
+        const index = aPasser && s.index < s.puzzles.length - 1 ? s.index + 1 : s.index;
+        setError(null);
+        setAucunVerbe(null);
+        setPuzzles(s.puzzles);
+        setCurrentPuzzleIndex(index);
+        setBilan(s.bilan);
+        setVoirBilan(s.voirBilan);
+        setupPuzzle(s.puzzles[index]);
+        attenteSuivante.current = false;
+        setAttente(false);
+        if (index === s.index) {
+            grilleFinie.current = s.finie ? s.puzzles[index].id : null;
+            setPlacedTiles(s.poses);
+            setRackTiles(s.chevalet);
+            setPuzzleStartTime(Date.now() - s.ecoule);
+            setRevealSolution(s.solutionVue);
+            setCorrection(s.correction);
+            setMonCoup(s.monCoup);
+            if (aPasser) {
+                // Derniere grille prete : la suite arrive, ou le lot est fini
+                resolvingPuzzle.current = true;
+                attenteSuivante.current = true;
+                setAttente(true);
+            }
+        }
+        useLearningStore.setState({ sessionCorrectStreak: s.serie });
+        if (!s.voirBilan) startNewBatch(m, r, s.puzzles);
+        return true;
     };
 
     /** Les verbes du training CAP encore a retrouver, les plus resistants d'abord. */
@@ -321,7 +431,8 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         .sort(([, a], [, b]) => (b.misses - b.hits) - (a.misses - a.hits) || a.addedAt - b.addedAt)
         .map(([verbe, carte]) => ({ verbe, lot: carte.lot, misses: carte.misses }));
 
-    const startNewBatch = async (m: TrainingMode = mode, r: typeof revue = revueRef.current) => {
+    /** `reprise` : les grilles deja pretes d'une session retrouvee ; on ne calcule que celles qui manquent. */
+    const startNewBatch = async (m: TrainingMode = mode, r: typeof revue = revueRef.current, reprise: Puzzle[] = []) => {
         // Un lot arrivant par morceaux, il faut savoir a quel lot chaque
         // exercice appartient : sans ce jeton, le double montage de
         // `StrictMode` (et un clic de plus sur « nouveau lot ») empilaient deux
@@ -329,16 +440,28 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         const token = ++batchToken.current;
 
         try {
-            setError(null);
-            setAucunVerbe(null);
-            setCapVide(false);
-            setCapClosed(false);
-            setPuzzles([]);
-            setCurrentPuzzleIndex(0);
-            setBilan([]);
-            setVoirBilan(false);
-            attenteSuivante.current = false;
-            setAttente(false);
+            if (reprise.length === 0) {
+                setError(null);
+                setAucunVerbe(null);
+                setCapVide(false);
+                setCapClosed(false);
+                setPuzzles([]);
+                setCurrentPuzzleIndex(0);
+                setBilan([]);
+                setVoirBilan(false);
+                attenteSuivante.current = false;
+                setAttente(false);
+                // Un lot en revision se reprend meme si l'on part avant sa premiere grille
+                if (r) {
+                    garderSession(slug, m, {
+                        puzzles: [], index: 0, poses: [], chevalet: [], ecoule: 0, finie: false, solutionVue: false,
+                        correction: null, monCoup: null, bilan: [], voirBilan: false, serie: 0,
+                        revue: { cle: r.cle, lot: r.lot, etat: r.etat },
+                    });
+                } else {
+                    oublierSession(slug, m);
+                }
+            }
             if (m === 'cap' && !challengeService.trainingOpen(capRef.current.me)) {
                 setCapClosed(true);
                 return;
@@ -355,12 +478,14 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
             // Les mots rates reviennent au lot suivant, jusqu'a ce que tout soit retrouve.
             let aReviser: string[] = [];
             if (r) {
-                aReviser = restants(r.mots, r.etat);
+                const prets = new Set(reprise.map(p => p.revue?.mot));
+                aReviser = restants(r.mots, r.etat).filter(mot => !prets.has(mot));
                 for (let i = aReviser.length - 1; i > 0; i--) {
                     const j = Math.floor(Math.random() * (i + 1));
                     [aReviser[i], aReviser[j]] = [aReviser[j], aReviser[i]];
                 }
-                if (aReviser.length === 0) {
+                if (aReviser.length === 0 && reprise.length === 0) {
+                    oublierSession(slug, m);
                     setRevueFinie(true);
                     return;
                 }
@@ -369,10 +494,15 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
             // Le premier exercice s'affiche des qu'il est pret, les suivants se
             // calculent pendant que le joueur cherche. Auparavant les cinq
             // etaient generes en serie avant le premier pixel utile.
-            let first = true;
+            let first = reprise.length === 0;
+            const manquants = r ? aReviser.length : 5 - reprise.length;
+            const dejaLa = new Set(reprise.map(p => p.origine?.verbe ?? p.solution.word));
+            let prets = reprise.length;
             generationEnCours.current = true;
-            const lot = await generateBatch(r ? aReviser.length : 5, (puzzle, index) => {
-                if (batchToken.current !== token) return;
+            // En reprise, deux cibles de reserve : un mot deja dans le lot est ecarte
+            const lot = manquants <= 0 ? [] : await generateBatch(reprise.length > 0 && !r ? manquants + 2 : manquants, (puzzle) => {
+                if (batchToken.current !== token || dejaLa.has(puzzle.origine?.verbe ?? puzzle.solution.word)) return;
+                const index = prets++;
                 setPuzzles(prev => [...prev, puzzle]);
                 if (first) {
                     first = false;
@@ -389,11 +519,12 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
             } : undefined, r ? {
                 cle: r.cle, lot: r.lot, mots: aReviser,
                 onInjouable: (mot) => { void noterIssue(r.cle, r.lot, mot, 'injouable'); },
-            } : undefined);
+            } : undefined, () => batchToken.current === token && prets < reprise.length + manquants);
             if (batchToken.current !== token) return;
             generationEnCours.current = false;
             // Aucun mot restant n'a pu donner de grille : le lot est fini
-            if (r && lot.length === 0) {
+            if (r && lot.length === 0 && reprise.length === 0) {
+                oublierSession(slug, m);
                 setRevueFinie(true);
                 return;
             }
@@ -401,10 +532,15 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
             if (attenteSuivante.current) {
                 attenteSuivante.current = false;
                 setAttente(false);
-                if (m === 'cheres' && lot.length > 0 && !r) setVoirBilan(true);
-                else startNewBatch(m);
+                if (m === 'cheres' && prets > 0 && !r) setVoirBilan(true);
+                else lancer(m);
             }
         } catch (e) {
+            // Une grille retrouvee reste jouable meme si la suite n'a pas pu se calculer
+            if (reprise.length > 0 && !attenteSuivante.current) {
+                console.warn('Suite du lot non calculée', e);
+                return;
+            }
             if (e instanceof AucunVerbeJoue) {
                 if (batchToken.current === token) setAucunVerbe({ connecte: e.connecte });
                 return;
@@ -420,48 +556,95 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         }
     };
 
+    const estFixe = (row: number, col: number) => !!currentPuzzle?.boardConfig.initialTiles.some(t => t.row === row && t.col === col);
+    const estPrise = (row: number, col: number) => estFixe(row, col) || placedTiles.some(t => t.row === row && t.col === col);
+
+    /** La premiere case libre a partir de celle-ci (elle comprise ou non), dans le sens du curseur. */
+    const caseLibre = ({ row, col, direction }: Curseur, comprise: boolean): Curseur | null => {
+        const [dr, dc] = direction === 'H' ? [0, 1] : [1, 0];
+        let r = comprise ? row : row + dr;
+        let c = comprise ? col : col + dc;
+        while (r < BOARD_SIZE && c < BOARD_SIZE && estPrise(r, c)) { r += dr; c += dc; }
+        return r < BOARD_SIZE && c < BOARD_SIZE ? { row: r, col: c, direction } : null;
+    };
+
+    const poserAuCurseur = (index: number, depart: Curseur) => {
+        const tile = rackTiles[index];
+        const cible = caseLibre(depart, true);
+        if (!tile || tile.used || !cible) return;
+        setPlacedTiles(prev => [...prev, { row: cible.row, col: cible.col, char: tile.char, rackId: tile.id }]);
+        setRackTiles(prev => prev.map((t, i) => i === index ? { ...t, used: true } : t));
+        setSelectedRackTile(null);
+        // Chevalet vide : le curseur reste sur le dernier jeton, que Retour arriere peut reprendre
+        const suite = rackTiles.filter(t => !t.used).length > 1 ? caseLibre(cible, false) : null;
+        setCurseur(suite ?? cible);
+        effacerRefus();
+    };
+
+    const reprendreJeton = (jeton: { row: number; col: number; rackId: number }) => {
+        setPlacedTiles(prev => prev.filter(t => t.rackId !== jeton.rackId));
+        setRackTiles(prev => prev.map(t => t.id === jeton.rackId ? { ...t, used: false } : t));
+        effacerRefus();
+    };
+
+    /** Le sens du mot en cours : celui des jetons deja poses, sinon celui du dernier curseur. */
+    const sensPour = (row: number, col: number): 'H' | 'V' => {
+        if (placedTiles.some(t => t.row === row)) return 'H';
+        if (placedTiles.some(t => t.col === col)) return 'V';
+        return curseur?.direction ?? 'H';
+    };
+
+    // Case d'abord, puis les lettres ; ou lettre d'abord, puis sa case. Les deux marchent.
     const handleRackClick = (index: number) => {
         if (rackTiles[index].used || revealSolution) return;
-        setSelectedRackTile(selectedRackTile === index ? null : index);
+        if (curseur && caseLibre(curseur, true)) poserAuCurseur(index, curseur);
+        else setSelectedRackTile(selectedRackTile === index ? null : index);
     };
 
     const handleBoardClick = (row: number, col: number) => {
-        if (revealSolution) return;
-        const existing = placedTiles.findIndex(t => t.row === row && t.col === col);
-        if (existing !== -1) {
-            handleTileRemove(row, col);
+        if (revealSolution || estFixe(row, col)) return;
+        const pose = placedTiles.find(t => t.row === row && t.col === col);
+        if (pose) {
+            // Le jeton revient au chevalet, et la case attend sa remplacante
+            reprendreJeton(pose);
+            setCurseur({ row, col, direction: curseur?.direction ?? (placedTiles.some(t => t !== pose && t.col === col) ? 'V' : 'H') });
             return;
         }
         if (selectedRackTile !== null) {
-            handleTilePlace(rackTiles[selectedRackTile].char, row, col);
-            setSelectedRackTile(null);
+            poserAuCurseur(selectedRackTile, { row, col, direction: sensPour(row, col) });
+            return;
         }
+        // Toucher deux fois la meme case : le mot change de sens
+        setCurseur(curseur?.row === row && curseur.col === col
+            ? { row, col, direction: curseur.direction === 'H' ? 'V' : 'H' }
+            : { row, col, direction: sensPour(row, col) });
     };
 
-    const handleTilePlace = (char: string, row: number, col: number) => {
-        if (revealSolution) return;
-        if (currentPuzzle?.boardConfig.initialTiles.some(t => t.row === row && t.col === col)) return;
-        if (placedTiles.some(t => t.row === row && t.col === col)) return;
-
-        const rackIndex = rackTiles.findIndex(t => t.char === char && !t.used);
-        if (rackIndex === -1) return;
-        setPlacedTiles(prev => [...prev, { row, col, char, rackId: rackTiles[rackIndex].id }]);
-        setRackTiles(prev => prev.map((t, i) => i === rackIndex ? { ...t, used: true } : t));
-        effacerRefus();
+    const handleLettre = (char: string) => {
+        if (revealSolution || !curseur) return;
+        const index = rackTiles.findIndex(t => t.char === char && !t.used);
+        if (index !== -1) poserAuCurseur(index, curseur);
     };
 
-    const handleTileRemove = (row: number, col: number) => {
-        const tileToRemove = placedTiles.find(t => t.row === row && t.col === col);
-        if (!tileToRemove) return;
-        setPlacedTiles(prev => prev.filter(t => t !== tileToRemove));
-        setRackTiles(prev => prev.map(t => t.id === tileToRemove.rackId ? { ...t, used: false } : t));
-        effacerRefus();
+    /** Retour arriere : reprend le jeton du curseur, sinon le precedent dans le sens du mot. */
+    const handleEffacer = () => {
+        if (revealSolution || !curseur) return;
+        const [dr, dc] = curseur.direction === 'H' ? [0, 1] : [1, 0];
+        let { row, col } = curseur;
+        if (!placedTiles.some(t => t.row === row && t.col === col)) {
+            do { row -= dr; col -= dc; } while (row >= 0 && col >= 0 && estFixe(row, col));
+        }
+        if (row < 0 || col < 0) return;
+        const pose = placedTiles.find(t => t.row === row && t.col === col);
+        if (pose) reprendreJeton(pose);
+        setCurseur({ ...curseur, row, col });
     };
 
     const resetPlacement = () => {
         setPlacedTiles([]);
         setRackTiles(prev => prev.map(t => ({ ...t, used: false })));
         setSelectedRackTile(null);
+        setCurseur(null);
         effacerRefus();
         setFeedback('idle');
     };
@@ -508,26 +691,86 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         if (enBase && now && now.cle === cle && now.lot === lot) majRevue({ ...now, etat: enBase });
     };
 
+    /**
+     * La suite de l'entrainement : le lot en revision s'il y en a un, sinon le lot
+     * que le joueur doit reviser, sinon (ou s'il l'a demande) des grilles melangees.
+     */
+    const lancer = (m: TrainingMode) => {
+        const cle = CLE_DU_MODE[m];
+        if (revueRef.current || !cle || !slug || melangeChoisi(slug, m)) {
+            startNewBatch(m);
+            return;
+        }
+        const token = ++batchToken.current;
+        setError(null);
+        setAucunVerbe(null);
+        setPuzzles([]);
+        setVoirBilan(false);
+        attenteSuivante.current = false;
+        setAttente(false);
+        void lotAReviser(slug, cle).then(choix => {
+            if (batchToken.current !== token) return;
+            const r = choix && { cle, lot: choix.lot, mots: motsDuLot(cle, choix.lot), etat: choix.etat };
+            majRevue(r);
+            startNewBatch(m, r);
+        });
+    };
+
     const commencerRevue = (e: EtatLot) => {
         const cle = CLE_DU_MODE[mode];
         if (!cle) return;
         setVoirLots(false);
         setRevueFinie(false);
+        choisirMelange(slug, mode, false);
         const r = { cle, lot: e.lot, mots: e.mots, etat: e.revue };
         majRevue(r);
         startNewBatch(mode, r);
     };
 
+    /** ?vue=plateau&lot=46, depuis la page du lot. Une revision deja commencee reprend a sa grille. */
+    const ouvrirLotDemande = (): boolean => {
+        const cle = CLE_DU_MODE[mode];
+        const lot = Number(new URLSearchParams(location.search).get('lot'));
+        const mots = cle && slug && lot > 0 ? motsDuLot(cle, lot) : [];
+        if (!cle || mots.length === 0) return false;
+        choisirMelange(slug, mode, false);
+        const gardee = lireSession(slug, mode)?.revue;
+        if (gardee?.lot === lot) return reprendre(mode);
+        const token = ++batchToken.current;
+        void lireRevue(slug, cle, lot).then(etat => {
+            if (batchToken.current !== token) return;
+            const r = { cle, lot, mots, etat };
+            majRevue(r);
+            startNewBatch(mode, r);
+        });
+        return true;
+    };
+
+    /** Lot termine : le suivant a reviser, ou les grilles melangees s'il n'en reste pas. */
+    const lotSuivant = () => {
+        majRevue(null);
+        setRevueFinie(false);
+        lancer(mode);
+    };
+
     const quitterRevue = () => {
+        choisirMelange(slug, mode, true);
         majRevue(null);
         setRevueFinie(false);
         startNewBatch(mode, null);
+    };
+
+    /** La grille est enregistree : y revenir apres un changement d'onglet ne la compte pas deux fois. */
+    const clore = (puzzle: Puzzle) => {
+        grilleFinie.current = puzzle.id;
+        marquerFinie(slug, mode, puzzle.id);
     };
 
     const enregistrer = async (puzzle: Puzzle, correct: boolean, review: MoveReview | null, title: string) => {
         const responseTime = Date.now() - puzzleStartTime;
         await suivreExercice(puzzle, correct ? 'trouve' : 'solution');
         const { mastery, xp } = await recordTestResult(buildWordId(puzzle), correct, responseTime);
+        clore(puzzle);
         noterExercice({
             mot: puzzle.solution.word,
             joue: correct ? review?.verdict.word : undefined,
@@ -709,6 +952,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
             setRefusal('Passage non enregistré. Vérifie ta connexion puis réessaie.');
             return;
         }
+        clore(puzzle);
         void recordTestResult(buildWordId(puzzle), false, Date.now() - puzzleStartTime);
         noterExercice({
             mot: puzzle.solution.word,
@@ -775,7 +1019,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         } else if (mode === 'cheres' && !revueRef.current) {
             setVoirBilan(true);
         } else {
-            startNewBatch();
+            lancer(mode);
         }
     };
 
@@ -827,6 +1071,20 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [zoomActif, currentPuzzle?.id, boardSize]);
+
+    // Loupe : la case du curseur reste a l'ecran quand le mot avance
+    useEffect(() => {
+        const el = boardScrollRef.current;
+        const cellule = curseur && el?.querySelector(`[data-cell="${curseur.row}-${curseur.col}"]`);
+        if (!el || !cellule) return;
+        const vue = el.getBoundingClientRect();
+        const c = cellule.getBoundingClientRect();
+        const hors = (debut: number, fin: number, min: number, max: number, marge: number) =>
+            debut < min + marge ? debut - min - marge : fin > max - marge ? fin - max + marge : 0;
+        const left = hors(c.left, c.right, vue.left, vue.right, c.width);
+        const top = hors(c.top, c.bottom, vue.top, vue.bottom, c.height);
+        if (left || top) el.scrollBy({ left, top, behavior: 'smooth' });
+    }, [curseur]);
 
     // Entree : valider le coup, ou passer a l'exercice suivant apres la correction
     useEffect(() => {
@@ -886,7 +1144,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         <div className="h-full min-h-0 flex flex-col bg-slate-50">
             {introOverlay}
             {voirMots && <MotsRevises onClose={() => setVoirMots(false)} />}
-            {voirLots && CLE_DU_MODE[mode] && <ChoixDuLot cle={CLE_DU_MODE[mode]!} slug={slug} onChoisir={commencerRevue} onClose={() => setVoirLots(false)} onVoirMots={() => { setVoirLots(false); setVoirMots(true); }} />}
+            {voirLots && CLE_DU_MODE[mode] && <ChoixDuLot cle={CLE_DU_MODE[mode]!} slug={slug} onChoisir={commencerRevue} onClose={() => setVoirLots(false)} onVoirMots={() => { setVoirLots(false); setVoirMots(true); }} onLibre={revue ? () => { setVoirLots(false); quitterRevue(); } : undefined} />}
             {(mode === 'cheres' && voirBilan) && <div className="shrink-0 flex items-center gap-2 border-b border-slate-200 bg-white px-3 h-11">
                 {!modeFixe && <h1 className="hidden lg:block text-lg font-bold text-slate-800 mr-1">Entraînement</h1>}
                 {boutonsMode}
@@ -1055,11 +1313,11 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                     )}
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2 w-full max-w-xs sm:max-w-sm">
-                    <button onClick={() => setVoirLots(true)} className="flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 transition-colors">
-                        Réviser un autre lot
+                    <button onClick={lotSuivant} className="flex-1 px-4 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 transition-colors">
+                        Continuer
                     </button>
-                    <button onClick={quitterRevue} className="flex-1 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-sm hover:bg-slate-50 transition-colors">
-                        Reprendre l’entraînement
+                    <button onClick={() => setVoirLots(true)} className="flex-1 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold text-sm hover:bg-slate-50 transition-colors">
+                        Choisir un lot
                     </button>
                 </div>
             </div>
@@ -1067,7 +1325,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     }
 
     if (mode === 'cheres' && voirBilan) {
-        return renderState(<CheresBilan lignes={bilan} connecte={!!pseudo} onRejouer={() => startNewBatch('cheres')} />);
+        return renderState(<CheresBilan lignes={bilan} connecte={!!pseudo} onRejouer={() => lancer('cheres')} />);
     }
 
     if (!currentPuzzle) {
@@ -1106,6 +1364,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     const origine = currentPuzzle.origine;
 
     const iconeHeader = 'p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors';
+    const texteHeader = 'inline-flex items-center gap-1.5 min-h-9 px-2 rounded-full text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors';
     const boutonRond = 'w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-full flex items-center justify-center transition-all';
 
     return (
@@ -1116,13 +1375,28 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         >
             {introOverlay}
             {voirMots && <MotsRevises onClose={() => setVoirMots(false)} />}
-            {voirLots && CLE_DU_MODE[mode] && <ChoixDuLot cle={CLE_DU_MODE[mode]!} slug={slug} onChoisir={commencerRevue} onClose={() => setVoirLots(false)} onVoirMots={() => { setVoirLots(false); setVoirMots(true); }} />}
+            {voirLots && CLE_DU_MODE[mode] && <ChoixDuLot cle={CLE_DU_MODE[mode]!} slug={slug} onChoisir={commencerRevue} onClose={() => setVoirLots(false)} onVoirMots={() => { setVoirLots(false); setVoirMots(true); }} onLibre={revue ? () => { setVoirLots(false); quitterRevue(); } : undefined} />}
             {/* En-tete */}
             <div className="bg-white/80 backdrop-blur-sm border-b border-slate-200/60 pl-3 pr-1.5 sm:px-4 h-11 flex justify-between items-center gap-2 z-30 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                     {!modeFixe && <h1 className="hidden lg:block text-lg font-bold text-slate-800 mr-1">Entraînement</h1>}
                     {boutonsMode}
-                    <span className="hidden sm:inline text-xs text-slate-400 font-medium tabular-nums">
+                    {CLE_DU_MODE[mode] && (
+                        <button
+                            onClick={() => setVoirLots(true)}
+                            data-testid="training-reviser-lot"
+                            className={clsx(
+                                'inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition-colors',
+                                revue ? 'bg-emerald-700 text-white hover:bg-emerald-800' : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                            )}
+                        >
+                            <ListChecks className="w-4 h-4" />
+                            {revue
+                                ? <>Lot {revue.lot} · <span className="tabular-nums"><span data-testid="training-revue-trouves">{Object.keys(revue.etat?.trouves ?? {}).length}</span>/{revue.mots.length}</span></>
+                                : 'Réviser un lot'}
+                        </button>
+                    )}
+                    <span className={clsx((!modeFixe || revue) && 'hidden sm:inline', 'text-xs text-slate-400 font-medium tabular-nums')}>
                         {currentPuzzleIndex + 1}/{puzzles.length}
                     </span>
                     <span className={clsx(
@@ -1138,7 +1412,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                 </div>
                 <div className="flex items-center shrink-0">
                     {sessionCorrectStreak > 0 && (
-                        <div className="flex items-center gap-1 text-amber-500 px-1.5" title="Combo">
+                        <div className="hidden sm:flex items-center gap-1 text-amber-500 px-1.5" title="Combo">
                             <Flame className="w-4 h-4" />
                             <span className="font-bold text-sm">{sessionCorrectStreak}</span>
                         </div>
@@ -1148,17 +1422,6 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                             <Star className="w-4 h-4" />
                             <span className="font-bold text-sm">{userProgress.totalXP}</span>
                         </div>
-                    )}
-                    {CLE_DU_MODE[mode] && (
-                        <button
-                            onClick={() => setVoirLots(true)}
-                            data-testid="training-reviser-lot"
-                            title="Réviser un lot"
-                            aria-label="Réviser un lot"
-                            className={clsx(iconeHeader, revue && 'text-emerald-600 bg-emerald-50')}
-                        >
-                            <ListChecks className="w-[18px] h-[18px]" />
-                        </button>
                     )}
                     <button
                         onClick={() => setVoirMots(true)}
@@ -1182,36 +1445,20 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                     )}
                     {!revealSolution && (
                         <>
-                            <button onClick={passer} title="Passer, sans voir la réponse" aria-label="Passer, sans voir la réponse" className={iconeHeader}>
-                                <SkipForward className="w-[18px] h-[18px]" />
+                            <button onClick={passer} title="Passer, sans voir la réponse" aria-label="Passer, sans voir la réponse" className={texteHeader}>
+                                <SkipForward className="hidden sm:block w-4 h-4" /> Passer
                             </button>
-                            <button onClick={abandonner} title="Voir la solution" aria-label="Voir la solution" className={iconeHeader}>
-                                <Eye className="w-[18px] h-[18px]" />
+                            <button onClick={abandonner} title="Voir la solution" aria-label="Voir la solution" className={texteHeader}>
+                                <Eye className="hidden sm:block w-4 h-4" /> Solution
                             </button>
                         </>
                     )}
-                    <button onClick={() => startNewBatch()} title="Nouveau lot d'exercices" aria-label="Nouveau lot d'exercices" className={clsx(iconeHeader, 'hidden sm:inline-flex')}>
+                    <button onClick={() => lancer(mode)} title="Nouveau lot d'exercices" aria-label="Nouveau lot d'exercices" className={clsx(iconeHeader, 'hidden sm:inline-flex')}>
                         <RefreshCw className="w-[18px] h-[18px]" />
                     </button>
                 </div>
             </div>
 
-            {revue && (() => {
-                const trouves = Object.keys(revue.etat?.trouves ?? {}).length;
-                return (
-                    <div data-testid="training-revue-strip" className="shrink-0 bg-emerald-800 text-white px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
-                        <p className="flex items-center gap-1.5 min-w-0 truncate">
-                            <ListChecks className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
-                            <span className="font-bold text-emerald-100">Révision · Lot {revue.lot}</span>
-                            <span className="tabular-nums"><strong data-testid="training-revue-trouves">{trouves}</strong>/{revue.mots.length} retrouvés</span>
-                        </p>
-                        <div className="flex items-center gap-3 shrink-0 font-bold text-emerald-100">
-                            <button onClick={() => setVoirLots(true)} className="hover:underline">Changer</button>
-                            <button onClick={quitterRevue} className="hover:underline">Quitter</button>
-                        </div>
-                    </div>
-                );
-            })()}
             {mode === 'cap' && (
                 <div data-testid="training-cap-strip" className="shrink-0 bg-slate-950 text-white px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
                     <p className="flex items-center gap-1.5 min-w-0 truncate">
@@ -1259,7 +1506,11 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                     </div>
                 );
             })()}
-            {!revealSolution && mode === 'verbes' && <p className="sr-only">Trouve et place une conjugaison de sept lettres avec tous les jetons du chevalet.</p>}
+            {!revealSolution && (mode === 'verbes' || mode === 'libre') && (
+                <p data-testid="training-consigne" className="shrink-0 px-3 py-1 text-center text-xs text-slate-600">
+                    Une case, puis tes 7 lettres{mode === 'verbes' ? <> : un verbe {revue ? <>du <strong>lot {revue.lot}</strong></> : 'de tes lots'}, conjugué.</> : revue ? <> : un mot du <strong>lot {revue.lot}</strong>.</> : ' en un seul mot.'}
+                </p>
+            )}
 
             {/* Consigne, sur une ligne. En jeu : ce qu'on cherche, sans dire lequel.
                 Apres coup : le collage montre, et de quel verbe il vient. */}
@@ -1303,8 +1554,10 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                                 solutionTiles={solutionTiles}
                                 scoreBadge={apercu}
                                 onCellClick={handleBoardClick}
-                                onTilePlace={handleTilePlace}
-                                onTileRemove={handleTileRemove}
+                                curseur={revealSolution ? null : curseur}
+                                onCurseur={setCurseur}
+                                onLettre={handleLettre}
+                                onEffacer={handleEffacer}
                                 onDropTile={handleDropTile}
                                 onPlacedTouchStart={handleTouchStart}
                             />

@@ -9,6 +9,10 @@ import {
 import { MasteryLevel, type UserProgress, type WordMastery } from '../types';
 import { Star, Flame, Target, Clock, Trophy, Zap, BookOpen, ChevronRight } from 'lucide-react';
 import { clsx } from 'clsx';
+import { SuiviClub } from '../components/Stats/SuiviClub';
+import { lireStatsJoueur, type StatsJoueur } from '../services/statsJoueur';
+import { pseudoCourant } from '../services/verbTargetsService';
+import { firebaseVerbsService } from '../services/firebaseVerbsService';
 
 // Couleurs cohérentes avec MasteryIndicator
 const MASTERY_CONFIG: Record<MasteryLevel, { color: string; bg: string; label: string }> = {
@@ -28,6 +32,18 @@ const StatsPage: React.FC = () => {
     const [masteryCounts, setMasteryCounts] = useState<Record<MasteryLevel, number> | null>(null);
     const [dueWords, setDueWords] = useState<WordMastery[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+    const pseudo = pseudoCourant();
+    const slug = pseudo ? firebaseVerbsService.slugify(pseudo) : '';
+    const [club, setClub] = useState<StatsJoueur | 'erreur' | null>(null);
+
+    useEffect(() => {
+        if (!slug) return;
+        let actif = true;
+        lireStatsJoueur(slug)
+            .then(x => { if (actif) setClub(x); })
+            .catch(() => { if (actif) setClub('erreur'); });
+        return () => { actif = false; };
+    }, [slug]);
 
     useEffect(() => {
         loadStats();
@@ -66,6 +82,10 @@ const StatsPage: React.FC = () => {
         ? (masteryCounts[MasteryLevel.MASTERED] || 0) + (masteryCounts[MasteryLevel.BURNED] || 0)
         : 0;
 
+    const suivi = club && club !== 'erreur' ? club : null;
+    const serie = suivi ? suivi.serie : progress?.currentStreak || 0;
+    const record = suivi ? suivi.record : progress?.longestStreak || 0;
+
     const progressPercent = totalWords > 0 ? Math.round((masteredWords / totalWords) * 100) : 0;
 
     return (
@@ -75,7 +95,9 @@ const StatsPage: React.FC = () => {
                 {/* Header */}
                 <div className="text-center pb-2">
                     <h1 className="text-2xl font-bold text-lexis-slate">Statistiques</h1>
-                    <p className="text-sm text-slate-500">Votre progression d'apprentissage</p>
+                    <p className="text-sm text-slate-500">
+                        {pseudo ? <>Ta progression, <strong className="notranslate" translate="no">{pseudo.toUpperCase()}</strong></> : 'Ta progression'}
+                    </p>
                 </div>
 
                 {/* Hero Stats */}
@@ -88,12 +110,26 @@ const StatsPage: React.FC = () => {
                     />
                     <StatCard
                         icon={<Flame className="w-6 h-6" />}
-                        value={progress?.currentStreak || 0}
-                        label={`jour${(progress?.currentStreak || 0) > 1 ? 's' : ''} de streak`}
+                        value={serie}
+                        label={`jour${serie > 1 ? 's' : ''} d’affilée`}
                         color="amber"
-                        sublabel={progress?.longestStreak ? `Record: ${progress.longestStreak}j` : undefined}
+                        sublabel={record ? `Record : ${record} j` : undefined}
                     />
                 </div>
+
+                {/* Les quatre categories du club, par date */}
+                {!slug ? (
+                    <div className="bg-white rounded-xl p-5 shadow-sm flex flex-wrap items-center justify-between gap-3" data-testid="stats-sans-pseudo">
+                        <p className="text-sm text-slate-600">Avec ton pseudo, tu retrouves ici tes lots et tes grilles, jour par jour.</p>
+                        <button onClick={() => navigate('/verbs')} className="px-4 py-2 bg-lexis-emerald text-white rounded-lg font-medium">Choisir mon pseudo</button>
+                    </div>
+                ) : club === null ? (
+                    <div className="bg-white rounded-xl p-8 shadow-sm text-center text-sm text-slate-400">Chargement de tes lots…</div>
+                ) : club === 'erreur' ? (
+                    <div className="bg-white rounded-xl p-5 shadow-sm text-sm text-slate-600">Tes lots ne se chargent pas. Vérifie ta connexion, puis rouvre Stats.</div>
+                ) : (
+                    <SuiviClub stats={club} slug={slug} />
+                )}
 
                 {/* Progress Bar */}
                 {totalWords > 0 && (
@@ -211,7 +247,7 @@ const StatsPage: React.FC = () => {
                 )}
 
                 {/* Empty State */}
-                {totalWords === 0 && (
+                {totalWords === 0 && !slug && (
                     <div className="text-center py-12">
                         <BookOpen className="w-12 h-12 text-slate-300 mx-auto mb-4" />
                         <h3 className="font-semibold text-slate-600 mb-2">Pas encore de données</h3>

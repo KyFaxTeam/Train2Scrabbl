@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, Suspense, lazy } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import {
@@ -44,10 +44,14 @@ import {
   type ExpensiveActivityEvent,
   type ActiveSessionData,
 } from '../services/firebaseExpensiveService';
+import { noterTirage } from '../services/statsJoueur';
 import { addXP as addXPToDb, updateStreak } from '../services/learningStore';
 import { JaugeClub, useHautDePage } from '../components/Club/JaugeClub';
 import { CodexFiches } from '../components/Codex/CodexDense';
+import { ActionsDuLot, EnteteCodexLot } from '../components/Club/PageLot';
+import { useLotDuClub } from '../hooks/useLotDuClub';
 import { AvancementTraining } from '../components/Club/AvancementTraining';
+import { retenirOnglet, surLeTraining } from '../services/trainingSession';
 import { VerbRack } from '../components/Verbs/VerbRack';
 import { VerbAnswerInput } from '../components/Verbs/VerbAnswerInput';
 import { playCeremony } from '../utils/ceremonySound';
@@ -250,16 +254,13 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
   const [profile, setProfile] = useState<PlayerExpensiveProfile | null>(null);
 
   // Navigation
-  const [activeTab, setActiveTab] = useState<TabMode>(() =>
-    new URLSearchParams(window.location.search).get('vue') === 'plateau' ? 'plateau' : 'training'
-  );
+  const [activeTab, setActiveTab] = useState<TabMode>(() => (surLeTraining(cle) ? 'plateau' : 'training'));
+  useEffect(() => retenirOnglet(cle, activeTab), [cle, activeTab]);
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
-  // Lien vers l'onglet Training : ?vue=plateau (ancienne page /training comprise)
-  const location = useLocation();
-  useEffect(() => {
-    if (new URLSearchParams(location.search).get('vue') === 'plateau') setActiveTab('plateau');
-  }, [location.search]);
+  // ?vue=plateau (onglet Training), ?vue=codex&lot=4 (les mots d'un lot)
+  const { codexLot, ouvrirCodexDuLot, ouvrirPlateauDuLot, choisirOnglet, retourAuLot } = useLotDuClub<TabMode>(setActiveTab);
+  const [lotDeplie, setLotDeplie] = useState(false);
   const racine = useHautDePage(activeTab);
   const [screenMode, setScreenMode] = useState<ScreenMode>('selector');
   const [selectedBatch, setSelectedBatch] = useState<number>(0);
@@ -786,6 +787,13 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     }, 40);
   };
 
+  // Suivi du tirage : mot par mot, et dans le compte du jour lu par l'onglet Stats
+  const noterFinTirage = (trouve: boolean, secondes: number) => {
+    if (!profile || !currentWord) return;
+    void service.recordWordAttempt(profile.slug, currentWord, { failed: !trouve, wrongInputs: wrongInputsRef.current, seconds: secondes });
+    void noterTirage(profile.slug, cle, trouve, secondes);
+  };
+
   // Révélation d'échec
   const handleRevealFailure = () => {
     if (drawResolvedRef.current) return;
@@ -793,6 +801,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     playChime('wrong');
     const spent = (Date.now() - wordStartTimeRef.current) / 1000;
     totalTimeSpentRef.current += spent;
+    noterFinTirage(false, spent);
     setShowSolution(true);
 
     const nextErrors = currentWord && !sessionErrors.includes(currentWord)
@@ -823,6 +832,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
         drawResolvedRef.current = true;
         const spent = (Date.now() - wordStartTimeRef.current) / 1000;
         totalTimeSpentRef.current += spent;
+        noterFinTirage(true, spent);
         const nextScore = validationScore + 1;
         setValidationScore(nextScore);
 
@@ -1015,6 +1025,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
           {[
             { id: 'training' as TabMode, icon: Compass, label: 'Entraînement & Lots', short: 'Lots' },
             { id: 'team' as TabMode, icon: Users, label: 'Évolution des membres', short: 'Membres', live: true },
+            { id: 'plateau' as TabMode, icon: Swords, label: 'Training', short: 'Training' },
             {
               id: 'blacklisted' as TabMode,
               icon: Target,
@@ -1022,7 +1033,6 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
               short: 'Bêtes',
               badge: profile?.blacklistedVerbs?.length || 0,
             },
-            { id: 'plateau' as TabMode, icon: Swords, label: 'Training', short: 'Training' },
             { id: 'codex' as TabMode, icon: BookOpen, label: scrabbles ? 'Codex' : 'Codex Lettres Chères', short: 'Codex' },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -1032,7 +1042,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                 key={tab.id}
                 data-testid={`club-tab-${tab.id}`}
                 onClick={() => {
-                  setActiveTab(tab.id);
+                  choisirOnglet(tab.id);
                   if (tab.id === 'training') setScreenMode('selector');
                 }}
                 className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
@@ -1115,51 +1125,6 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
             {/* Mode Sélecteur de lot */}
             {screenMode === 'selector' && (
               <div className="space-y-6">
-                {/* Bannière Bêtes Noires */}
-                {(profile?.blacklistedVerbs?.length || 0) > 0 && (
-                  <div className="bg-gradient-to-r from-rose-950 via-slate-900 to-rose-950 text-white rounded-3xl p-5 sm:p-6 border border-rose-800/40 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-400/30 flex items-center justify-center text-rose-300 shrink-0">
-                        <Target className="w-6 h-6" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[10px] uppercase font-black tracking-widest text-rose-300 bg-rose-400/20 px-2.5 py-0.5 rounded-full border border-rose-400/30">
-                            Carnet des Bêtes Noires
-                          </span>
-                          <span className="text-xs font-bold text-rose-200">
-                            {profile?.blacklistedVerbs?.length} mot
-                            {(profile?.blacklistedVerbs?.length || 0) > 1 ? 's' : ''} à dompter
-                          </span>
-                        </div>
-                        <h3 className="font-extrabold text-base sm:text-lg text-white mt-1">
-                          Réviser vos {T.unite}s ratés en certification
-                        </h3>
-                        <p className="text-xs text-rose-200/80 mt-0.5 max-w-lg">
-                          Chaque mot réussi lors de la session express est immédiatement purgé de votre carnet !
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 w-full sm:w-auto">
-                      <button
-                        onClick={handleStartBlacklistSession}
-                        className="flex-1 sm:flex-none px-5 py-3 bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-600 hover:to-red-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-lg transition whitespace-nowrap flex items-center justify-center gap-2 transform hover:-translate-y-0.5"
-                      >
-                        <Play className="w-4 h-4 fill-white" />
-                        <span>
-                          Session Express ({Math.min(20, profile?.blacklistedVerbs?.length || 0)} mots)
-                        </span>
-                      </button>
-                      <button
-                        onClick={() => setActiveTab('blacklisted')}
-                        className="px-4 py-3 bg-white/10 hover:bg-white/20 text-rose-100 font-bold text-xs rounded-xl transition whitespace-nowrap"
-                      >
-                        Consulter
-                      </button>
-                    </div>
-                  </div>
-                )}
-
                 {/* Carte de Statut du Lot Actuel */}
                 <div
                   className={`rounded-3xl p-6 sm:p-8 text-white shadow-xl relative overflow-hidden ${
@@ -1196,7 +1161,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                       </h2>
                       <p className="text-club-100/80 text-sm mt-1 max-w-xl">
                         {!scrabbles && <>{currentBatchWords[0]?.length} à {currentBatchWords[currentBatchWords.length - 1]?.length} lettres • </>}
-                        {T.descriptionLot}
+                        {scrabbles ? T.descriptionLot : '30/30 pour valider le lot.'}
                       </p>
                     </div>
 
@@ -1231,22 +1196,26 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                           className="w-full sm:w-auto flex items-center justify-center gap-2.5 px-6 sm:px-8 py-3.5 sm:py-4 bg-gradient-to-r from-amber-400 via-amber-300 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-amber-950 rounded-2xl font-black text-sm sm:text-base shadow-xl transition transform hover:-translate-y-0.5 border border-amber-200"
                         >
                           <Award className="w-5 h-5 text-amber-950 shrink-0" />
-                          <span>Lancer la Certification (30 {T.unite}s)</span>
+                          <span>Lancer la Certification<span className="hidden sm:inline"> (30 {T.unite}s)</span></span>
                         </button>
                       )}
 
-                      <Link
-                        to={programme.plateau}
-                        className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-club-100 rounded-xl text-xs font-bold transition border border-white/10"
-                      >
-                        <Swords className="w-4 h-4 text-club-300" />
-                        <span>S’entraîner sur le plateau Scrabble</span>
-                      </Link>
                     </div>
                   </div>
 
+                  <ActionsDuLot
+                    cle={cle}
+                    slug={profile?.slug || ''}
+                    lot={selectedBatch + 1}
+                    nombre={currentBatchWords.length}
+                    unite={T.unite}
+                    betes={currentBatchWords.filter((v) => blacklistSet.has(v.word)).length}
+                    onApprendre={() => ouvrirCodexDuLot(selectedBatch + 1)}
+                    onPlateau={() => ouvrirPlateauDuLot(selectedBatch + 1)}
+                  />
+
                   {/* Sélecteur rapide de lots */}
-                  <div className="mt-6 pt-6 border-t border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div className="mt-4 pt-4 border-t border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                     <span className="text-xs text-club-200">Naviguer dans les lots :</span>
                     <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
                       <button
@@ -1373,30 +1342,6 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                   </div>
                 )}
 
-                {/* Liste des 30 mots du lot (au format Verbes Club) */}
-                <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm">
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="font-extrabold text-slate-800 text-lg flex items-center gap-2">
-                      <BookOpen className="w-5 h-5 text-club-600" />
-                      Composition du Lot n°{selectedBatch + 1} ({currentBatchWords.length} {T.unite}s)
-                    </h3>
-                    <span className="hidden sm:inline text-xs text-slate-400">
-                      {scrabbles ? (cle === 'sept' ? 'Touche un mot pour sa définition, la 8e lettre pour ses mots' : 'Touche un mot pour sa définition') : '← rallonges avant · → rallonges arrière'}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-2.5">
-                    {currentBatchWords.map((v) => (
-                      <WordRowCard
-                        key={v.word}
-                        entry={v}
-                        isBookmarked={blacklistSet.has(v.word)}
-                        onToggleBookmark={handleToggleBlacklist}
-                        validated={progressValidated.includes(selectedBatch + 1)}
-                      />
-                    ))}
-                  </div>
-                </div>
               </div>
             )}
 
@@ -2116,7 +2061,28 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
         {/* ============================================================ */}
         {/* ONGLET 4 : CODEX LETTRES CHÈRES                              */}
         {/* ============================================================ */}
-        {activeTab === 'codex' && (
+        {activeTab === 'codex' && codexLot !== null && (
+          <div className="space-y-3">
+            <EnteteCodexLot
+              lot={codexLot}
+              nombre={getExpensiveBatchWords(codexLot - 1).length}
+              unite={T.unite}
+              toutOuvert={lotDeplie}
+              onBasculer={() => setLotDeplie((v) => !v)}
+              onRetour={() => { goToBatch(codexLot - 1); setScreenMode('selector'); retourAuLot(); }}
+              onToutLeCodex={() => choisirOnglet('codex')}
+            />
+            <CodexFiches
+              key={`${codexLot}|${lotDeplie}`}
+              fiches={getExpensiveBatchWords(codexLot - 1)}
+              valides={myValidatedWordsSet}
+              betes={blacklistSet}
+              onToggleBete={handleToggleBlacklist}
+              toutOuvert={lotDeplie}
+            />
+          </div>
+        )}
+        {activeTab === 'codex' && codexLot === null && (
           <div className="space-y-3">
             <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 space-y-2.5">
               {/* Recherche mot ou tirage */}
@@ -2219,7 +2185,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                     onClick={() => {
                       setCodexLetter(ch);
                       setCodexLength('ALL');
-                      setActiveTab('codex');
+                      choisirOnglet('codex');
                     }}
                     className="rounded-2xl border-2 border-[#d2b887] bg-[#f7e6c4] p-2 sm:p-3 text-center hover:scale-105 transition shadow-sm"
                   >
@@ -2273,7 +2239,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                       setCodexSearch(e.word);
                       setCodexLetter('ALL');
                       setCodexLength('ALL');
-                      setActiveTab('codex');
+                      choisirOnglet('codex');
                     }}
                     className="px-3 py-1.5 rounded-xl bg-club-50 hover:bg-club-100 border border-club-200 text-xs font-mono font-black text-club-900 transition flex items-center gap-1.5"
                   >

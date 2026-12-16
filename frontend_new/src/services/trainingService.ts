@@ -236,7 +236,9 @@ export const generateBatch = async (
     onPuzzle?: (puzzle: Puzzle, index: number) => void,
     mode: TrainingMode = 'libre',
     cap?: CapTrainingInput,
-    revue?: RevueInput
+    revue?: RevueInput,
+    /** Faux des que la page n'attend plus ces grilles : inutile de calculer les suivantes. */
+    continuer: () => boolean = () => true
 ): Promise<Puzzle[]> => {
     // Les cibles du joueur se lisent dans Firebase PENDANT que le moteur charge
     // son lexique : les deux attentes se recouvrent au lieu de s'additionner.
@@ -281,7 +283,7 @@ export const generateBatch = async (
     const echecs: string[] = [];
 
     for (const cible of cibles) {
-        if (puzzles.length >= size) break;
+        if (puzzles.length >= size || !continuer()) break;
         try {
             const { result, timeMs } = await worker.generateNaturalFlow(cible.word, cible.draw.split(''), 8, cible.base);
             if (!result) {
@@ -333,7 +335,7 @@ export const generateBatch = async (
     // Un lot vide n'est pas une reussite : c'est ce silence qui laissait la page
     // sur "Chargement..." indefiniment, sans erreur ni recours.
     if (puzzles.length === 0) {
-        if (revue) return [];
+        if (revue || !continuer()) return [];
         throw new Error(
             `Aucun exercice n a pu etre construit (${echecs.length} tentative(s) : ${echecs.slice(0, 3).join(', ')}).`
         );

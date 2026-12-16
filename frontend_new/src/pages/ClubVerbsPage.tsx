@@ -51,12 +51,15 @@ import {
   type ClubActivityEvent,
   type ActiveSessionData,
 } from '../services/firebaseVerbsService';
+import { noterTirage } from '../services/statsJoueur';
 import { addXP as addXPToDb, updateStreak } from '../services/learningStore';
 import { WeeklyClubPanel } from '../components/Verbs/WeeklyClubPanel';
 import { JaugeClub, useHautDePage } from '../components/Club/JaugeClub';
 import { CodexVerbes } from '../components/Codex/CodexDense';
+import { ActionsDuLot, EnteteCodexLot } from '../components/Club/PageLot';
+import { useLotDuClub } from '../hooks/useLotDuClub';
 import { AvancementTraining } from '../components/Club/AvancementTraining';
-import { VerbInfo, VerbLegend } from '../components/Verbs/VerbInfo';
+import { VerbInfo } from '../components/Verbs/VerbInfo';
 import { VerbGuidePanel } from '../components/Verbs/VerbGuidePanel';
 import { VerbRack } from '../components/Verbs/VerbRack';
 
@@ -64,6 +67,7 @@ import { VerbRack } from '../components/Verbs/VerbRack';
 const TrainingPage = lazy(() => import('./TrainingPage'));
 import { VerbAnswerInput } from '../components/Verbs/VerbAnswerInput';
 import { VERB_DEFINITIONS } from '../data/verbDefinitions';
+import { retenirOnglet, surLeTraining } from '../services/trainingSession';
 import { isCapTrainingVerb } from '../data/capTrainingVerbs';
 import { playCeremony } from '../utils/ceremonySound';
 import { feedbackSoundEnabled, registerSoundContext } from '../utils/verbFeedbackSound';
@@ -136,7 +140,6 @@ function playChime(type: 'correct' | 'wrong' | 'victory' | 'unlock' | 'fanfare')
 // ============================================================
 /** Seuil de Certification d'un lot : 30/30 (100 %). Scores 28 et 29/30 ouvrent le Tie-Break de sauvetage. */
 const CERT_PASS_SCORE = 30;
-const CERT_PASS_PCT = 100;
 /** Plancher qui ouvre le Tie-Break de sauvetage : 28/30 minimum (scores 28 et 29). */
 const TIE_BREAK_MIN_SCORE = 28;
 const VERB_DRAW_SECONDS = 18;
@@ -443,9 +446,8 @@ const PantheonCelebration: React.FC<{
 
 export const ClubVerbsPage: React.FC = () => {
   // Navigation
-  const [activeTab, setActiveTab] = useState<TabMode>(() =>
-    new URLSearchParams(window.location.search).get('vue') === 'plateau' ? 'plateau' : 'training'
-  );
+  const [activeTab, setActiveTab] = useState<TabMode>(() => (surLeTraining('verbes') ? 'plateau' : 'training'));
+  useEffect(() => retenirOnglet('verbes', activeTab), [activeTab]);
   const racine = useHautDePage(activeTab);
   const [screenMode, setScreenMode] = useState<ScreenMode>('selector');
 
@@ -461,7 +463,7 @@ export const ClubVerbsPage: React.FC = () => {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(() => {
     const saved = localStorage.getItem('faizers_verb_user');
     // Arrivee sur l'onglet Training : il explique lui-meme pourquoi un pseudo est utile
-    if (new URLSearchParams(window.location.search).get('vue') === 'plateau') return false;
+    if (surLeTraining('verbes')) return false;
     return !saved || ['JOUEUR', 'ANTIGRAVITY', 'MEMBRE'].includes(saved.trim().toUpperCase());
   });
   const [typedAuthName, setTypedAuthName] = useState('');
@@ -635,7 +637,7 @@ export const ClubVerbsPage: React.FC = () => {
     setCodexTier(index >= MASTER_TIER_VERBS ? 'elite' : 'master');
     setLengthFilter('all');
     setSearchQuery(word);
-    setActiveTab('codex');
+    choisirOnglet('codex');
     window.scrollTo({ top: 0 });
   };
 
@@ -748,10 +750,10 @@ export const ClubVerbsPage: React.FC = () => {
     setScreenMode('selector');
   }, [location.search, myChallenge]);
 
-  // Lien vers l'onglet Training : /verbs?vue=plateau (ancienne page /training comprise)
-  useEffect(() => {
-    if (new URLSearchParams(location.search).get('vue') === 'plateau') setActiveTab('plateau');
-  }, [location.search]);
+  // /verbs?vue=plateau (onglet Training), /verbs?vue=codex&lot=46 (les verbes d'un lot)
+  const { codexLot, ouvrirCodexDuLot, ouvrirPlateauDuLot, choisirOnglet, retourAuLot } = useLotDuClub<TabMode>(setActiveTab);
+  const [lotDeplie, setLotDeplie] = useState(false);
+  const blacklistSet = useMemo(() => new Set(profile?.blacklistedVerbs || []), [profile]);
 
   const requestChallengeJoin = () => {
     markPosterSeen();
@@ -1109,6 +1111,7 @@ export const ClubVerbsPage: React.FC = () => {
         elapsedSeconds,
         wrongInputsRef.current
       );
+      void noterTirage(profile.slug, 'verbes', found.length >= allSolutions.length, elapsedSeconds);
     }
     wrongInputsRef.current = 0;
   };
@@ -1571,7 +1574,7 @@ export const ClubVerbsPage: React.FC = () => {
         <div className={`max-w-6xl mx-auto px-2 xl:px-4 grid ${myChallenge && !challengeClosed ? 'grid-cols-6' : 'grid-cols-5'} xl:flex gap-1 xl:gap-2 border-t border-slate-100 pt-1.5 xl:pt-2`}>
           <button
             onClick={() => {
-              setActiveTab('training');
+              choisirOnglet('training');
               setScreenMode('selector');
             }}
             className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
@@ -1619,7 +1622,7 @@ export const ClubVerbsPage: React.FC = () => {
           )}
 
           <button
-            onClick={() => setActiveTab('team')}
+            onClick={() => choisirOnglet('team')}
             className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
               activeTab === 'team'
                 ? 'text-emerald-700 bg-emerald-50'
@@ -1644,7 +1647,26 @@ export const ClubVerbsPage: React.FC = () => {
           </button>
 
           <button
-            onClick={() => setActiveTab('blacklisted')}
+            data-testid="club-tab-plateau"
+            onClick={() => choisirOnglet('plateau')}
+            className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
+              activeTab === 'plateau'
+                ? 'text-emerald-700 bg-emerald-50'
+                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+            }`}
+          >
+            <Swords className="w-4 h-4 shrink-0" />
+            <span>Training</span>
+            {activeTab === 'plateau' && (
+              <motion.div
+                layoutId="activeTabUnderline"
+                className="absolute bottom-0 left-0 right-0 h-0.5 bg-emerald-600 rounded-full"
+              />
+            )}
+          </button>
+
+          <button
+            onClick={() => choisirOnglet('blacklisted')}
             className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
               activeTab === 'blacklisted'
                 ? 'text-rose-700 bg-rose-50'
@@ -1675,26 +1697,7 @@ export const ClubVerbsPage: React.FC = () => {
           </button>
 
           <button
-            data-testid="club-tab-plateau"
-            onClick={() => setActiveTab('plateau')}
-            className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
-              activeTab === 'plateau'
-                ? 'text-emerald-700 bg-emerald-50'
-                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
-            }`}
-          >
-            <Swords className="w-4 h-4 shrink-0" />
-            <span>Training</span>
-            {activeTab === 'plateau' && (
-              <motion.div
-                layoutId="activeTabUnderline"
-                className="absolute bottom-0 left-0 right-0 h-0.5 bg-emerald-600 rounded-full"
-              />
-            )}
-          </button>
-
-          <button
-            onClick={() => setActiveTab('codex')}
+            onClick={() => choisirOnglet('codex')}
             className={`flex flex-col xl:flex-row items-center justify-center gap-0.5 xl:gap-2 px-1 xl:px-3.5 py-1.5 xl:py-2.5 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold transition-all relative min-w-0 xl:shrink-0 ${
               activeTab === 'codex'
                 ? 'text-emerald-700 bg-emerald-50'
@@ -1944,48 +1947,6 @@ export const ClubVerbsPage: React.FC = () => {
 
                 {myChallenge && challengePractice && !challengeClosed && <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950"><p>Entraînement libre : les validations de cette séance ne comptent pas dans CAP 125.</p><button onClick={() => { challengeSyncedSlug.current = ''; setChallengePractice(false); }} className="font-bold underline">Revenir à CAP 125</button></div>}
 
-                {/* Bannière d'accès direct au Carnet des Bêtes Noires */}
-                {(profile?.blacklistedVerbs?.length || 0) > 0 && (
-                  <div className="bg-gradient-to-r from-rose-950 via-slate-900 to-rose-950 text-white rounded-3xl p-5 sm:p-6 border border-rose-800/40 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-400/30 flex items-center justify-center text-rose-300 shrink-0">
-                        <Target className="w-6 h-6" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[10px] uppercase font-black tracking-widest text-rose-300 bg-rose-400/20 px-2.5 py-0.5 rounded-full border border-rose-400/30">
-                            Carnet des Bêtes Noires
-                          </span>
-                          <span className="text-xs font-bold text-rose-200">
-                            {profile?.blacklistedVerbs?.length} verbe{(profile?.blacklistedVerbs?.length || 0) > 1 ? 's' : ''} à dompter
-                          </span>
-                        </div>
-                        <h3 className="font-extrabold text-base sm:text-lg text-white mt-1">
-                          Réviser vos verbes ratés en certification
-                        </h3>
-                        <p className="text-xs text-rose-200/80 mt-0.5 max-w-lg">
-                          Chaque verbe réussi lors de la session express est immédiatement purgé de votre carnet !
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 w-full sm:w-auto">
-                      <button
-                        onClick={handleStartBlacklistSession}
-                        className="flex-1 sm:flex-none px-5 py-3 bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-600 hover:to-red-700 text-white font-black text-xs sm:text-sm rounded-xl shadow-lg transition whitespace-nowrap flex items-center justify-center gap-2 transform hover:-translate-y-0.5"
-                      >
-                        <Play className="w-4 h-4 fill-white" />
-                        <span>Session Express ({Math.min(20, profile?.blacklistedVerbs?.length || 0)} verbes)</span>
-                      </button>
-                      <button
-                        onClick={() => setActiveTab('blacklisted')}
-                        className="px-4 py-3 bg-white/10 hover:bg-white/20 text-rose-100 font-bold text-xs rounded-xl transition whitespace-nowrap"
-                      >
-                        Consulter
-                      </button>
-                    </div>
-                  </div>
-                )}
-
                 {/* Carte de Statut du Lot Actuel */}
                 <div
                   className={`rounded-3xl p-6 sm:p-8 text-white shadow-xl relative overflow-hidden ${
@@ -2025,9 +1986,7 @@ export const ClubVerbsPage: React.FC = () => {
                       </h2>
                       <p className={`${inPantheon || inChallenge ? 'text-amber-100/80' : 'text-emerald-100/80'} text-sm mt-1 max-w-xl`}>
                         {currentBatchWords[0]?.length} à {currentBatchWords[currentBatchWords.length - 1]?.length} lettres •{' '}
-                        {inChallenge
-                          ? 'Révise le lot, puis passe la Certification : 30/30 obligatoire, pas de Tie-Break.'
-                          : "Révisez le lot, consolidez vos réflexes d'anagramme, puis passez la Certification officielle du lot."}
+                        {inChallenge ? '30/30 obligatoire, pas de Tie-Break.' : '30/30 pour valider le lot.'}
                       </p>
                     </div>
 
@@ -2057,14 +2016,25 @@ export const ClubVerbsPage: React.FC = () => {
                           className="w-full sm:w-auto flex items-center justify-center gap-2.5 px-6 sm:px-8 py-3.5 sm:py-4 bg-gradient-to-r from-amber-400 via-amber-300 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-amber-950 rounded-2xl font-black text-sm sm:text-base shadow-xl transition transform hover:-translate-y-0.5 border border-amber-200"
                         >
                           <Award className="w-5 h-5 text-amber-950 shrink-0" />
-                          <span>Lancer la Certification (30 mots)</span>
+                          <span>Lancer la Certification<span className="hidden sm:inline"> (30 mots)</span></span>
                         </button>
                       )}
                     </div>
                   </div>
 
+                  <ActionsDuLot
+                    cle="verbes"
+                    slug={profile?.slug || ''}
+                    lot={selectedBatch + 1}
+                    nombre={currentBatchWords.length}
+                    unite="verbe"
+                    betes={currentBatchWords.filter((v) => blacklistSet.has(v.word)).length}
+                    onApprendre={() => ouvrirCodexDuLot(selectedBatch + 1)}
+                    onPlateau={() => ouvrirPlateauDuLot(selectedBatch + 1)}
+                  />
+
                   {/* Sélecteur rapide de lots */}
-                  <div className="mt-6 pt-6 border-t border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div className="mt-4 pt-4 border-t border-white/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                     <span className={`text-xs ${inPantheon || inChallenge ? 'text-amber-200' : 'text-emerald-200'}`}>Naviguer dans les lots :</span>
                     <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
                       <button
@@ -2280,56 +2250,6 @@ export const ClubVerbsPage: React.FC = () => {
                   </AnimatePresence>
                 </div>
 
-                {/* Liste des 30 verbes du lot avec définitions */}
-                <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm">
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="font-extrabold text-slate-800 text-lg flex items-center gap-2">
-                      <BookOpen className="w-5 h-5 text-emerald-600" />
-                      Composition du Lot n°{selectedBatch + 1} ({currentBatchWords.length} verbes)
-                    </h3>
-                    <span className="hidden sm:inline text-xs text-slate-400">Cliquez pour voir les détails ODS</span>
-                  </div>
-
-                  <VerbLegend className="mb-4" onOpenGuide={openGuide} />
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-2.5">
-                    {currentBatchWords.map((v) => (
-                      <div
-                        key={v.word}
-                        className="p-2.5 sm:p-3 bg-slate-50 hover:bg-emerald-50/60 border border-slate-200/80 hover:border-emerald-200 rounded-xl transition flex flex-col justify-start"
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span
-                            translate="no"
-                            className="notranslate font-black text-slate-800 tracking-wide text-sm sm:text-base"
-                          >
-                            {v.word}
-                          </span>
-                          <span className="bg-slate-200/70 text-slate-700 text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded">
-                            {v.length}L
-                          </span>
-                        </div>
-                        <VerbInfo word={v.word} details={v.details} />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Encadré Pédagogique : La Règle de Certification */}
-                <div className="bg-amber-50 border border-amber-200 rounded-3xl p-6 flex items-start gap-4">
-                  <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-700 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h4 className="font-extrabold text-amber-950 text-base">
-                      La Philosophie du Club Faizers : L'Exigence et la Solidarité
-                    </h4>
-                    <p className="text-amber-900/80 text-sm mt-1 leading-relaxed">
-                      Comme le théorisait le professeur <strong>K. Anders Ericsson</strong> et l'illustre champion de Scrabble <strong>Nigel Richards</strong>, une liste de mots n'est assimilée que si elle est rappelée sous pression temporelle.
-                      La <strong>Certification du Lot</strong> exige <strong>au moins {CERT_PASS_SCORE} bonnes réponses sur 30</strong> ({CERT_PASS_PCT} %). Une fois franchie, le lot est gravé pour toujours dans la base de données du club, et votre contribution augmente la jauge collective de l'équipe !
-                    </p>
-                  </div>
-                </div>
               </div>
             )}
 
@@ -3174,7 +3094,27 @@ export const ClubVerbsPage: React.FC = () => {
         {/* ============================================================ */}
         {/* ONGLET 3 : CODEX (palier Maître Club + Panthéon bonus)      */}
         {/* ============================================================ */}
-        {activeTab === 'codex' && (
+        {activeTab === 'codex' && codexLot !== null && (
+          <div className="space-y-3">
+            <EnteteCodexLot
+              lot={codexLot}
+              nombre={getBatchWords(codexLot - 1).length}
+              unite="verbe"
+              toutOuvert={lotDeplie}
+              onBasculer={() => setLotDeplie((v) => !v)}
+              onRetour={() => { goToBatch(codexLot - 1); setScreenMode('selector'); retourAuLot(); }}
+              onToutLeCodex={() => choisirOnglet('codex')}
+            />
+            <p className="px-1 text-xs text-slate-600">
+              ←D : une lettre devant. →S : une lettre derrière. <span className="text-rose-700">✗A</span> : futur refusé.{' '}
+              <button type="button" onClick={openGuide} className="font-bold text-emerald-700 underline">Toutes les marques</button>
+            </p>
+            <div className="club-longs">
+              <CodexVerbes key={`${codexLot}|${lotDeplie}`} verbes={getBatchWords(codexLot - 1)} betes={blacklistSet} toutOuvert={lotDeplie} />
+            </div>
+          </div>
+        )}
+        {activeTab === 'codex' && codexLot === null && (
           <div className="space-y-3">
             {/* Choix du palier */}
             {HAS_ELITE_TIER && (
