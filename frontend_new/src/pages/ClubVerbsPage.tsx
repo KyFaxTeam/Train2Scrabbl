@@ -52,6 +52,7 @@ import {
   type ActiveSessionData,
 } from '../services/firebaseVerbsService';
 import { noterTirage } from '../services/statsJoueur';
+import { noterEntreeBetes, noterPassage, noterSortieBetes } from '../services/journalErreurs';
 import { addXP as addXPToDb, updateStreak } from '../services/learningStore';
 import { WeeklyClubPanel } from '../components/Verbs/WeeklyClubPanel';
 import { JaugeClub, useHautDePage } from '../components/Club/JaugeClub';
@@ -488,6 +489,8 @@ export const ClubVerbsPage: React.FC = () => {
   const totalTimeSpentRef = useRef<number>(0);
   /** Saisies refusées sur le tirage en cours (suivi mot par mot). */
   const wrongInputsRef = useRef<number>(0);
+  /** Le tirage en cours : mots faux tapes, et l'instant de la premiere frappe. */
+  const hesitationsRef = useRef<{ faux: string[]; premiere: number }>({ faux: [], premiere: 0 });
 
   const [sessionWords, setSessionWords] = useState<string[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -979,6 +982,7 @@ export const ClubVerbsPage: React.FC = () => {
     setUserInput('');
     wordStartTimeRef.current = Date.now();
     wrongInputsRef.current = 0;
+    hesitationsRef.current = { faux: [], premiere: 0 };
     totalTimeSpentRef.current = 0;
     setScreenMode('quiz');
 
@@ -1026,6 +1030,7 @@ export const ClubVerbsPage: React.FC = () => {
     setUserInput('');
     wordStartTimeRef.current = Date.now();
     wrongInputsRef.current = 0;
+    hesitationsRef.current = { faux: [], premiere: 0 };
     totalTimeSpentRef.current = 0;
     setScreenMode('quiz');
   };
@@ -1052,6 +1057,7 @@ export const ClubVerbsPage: React.FC = () => {
     setUserInput('');
     wordStartTimeRef.current = Date.now();
     wrongInputsRef.current = 0;
+    hesitationsRef.current = { faux: [], premiere: 0 };
     totalTimeSpentRef.current = 0;
     setScreenMode('quiz');
   };
@@ -1079,6 +1085,7 @@ export const ClubVerbsPage: React.FC = () => {
     setUserInput('');
     wordStartTimeRef.current = Date.now();
     wrongInputsRef.current = 0;
+    hesitationsRef.current = { faux: [], premiere: 0 };
     totalTimeSpentRef.current = 0;
     setScreenMode('quiz');
   };
@@ -1087,6 +1094,7 @@ export const ClubVerbsPage: React.FC = () => {
   const handleKeepDraw = () => {
     if (!profile || !targetWord || (profile.blacklistedVerbs || []).includes(targetWord)) return;
     firebaseVerbsService.addBlacklistedVerb(profile.slug, targetWord);
+      void noterEntreeBetes(profile.slug, 'verbes', [targetWord]);
     setProfile((prev) => {
       if (!prev) return null;
       const currentList = prev.blacklistedVerbs || [];
@@ -1096,6 +1104,7 @@ export const ClubVerbsPage: React.FC = () => {
 
   const handleRemoveFromBlacklist = async (verb: string) => {
     if (!profile) return;
+    void noterSortieBetes(profile.slug, 'verbes', [verb]);
     await firebaseVerbsService.removeBlacklistedVerb(profile.slug, verb);
     setProfile((prev) =>
       prev ? { ...prev, blacklistedVerbs: (prev.blacklistedVerbs || []).filter((w) => w !== verb) } : null
@@ -1112,8 +1121,24 @@ export const ClubVerbsPage: React.FC = () => {
         wrongInputsRef.current
       );
       void noterTirage(profile.slug, 'verbes', found.length >= allSolutions.length, elapsedSeconds);
+      const h = hesitationsRef.current;
+      void noterPassage(profile.slug, 'verbes', targetWord, {
+        ok: found.length >= allSolutions.length, s: elapsedSeconds, faux: h.faux,
+        attente: h.premiere ? (h.premiere - wordStartTimeRef.current) / 1000 : elapsedSeconds,
+        lot: isBlacklistSession ? undefined : selectedBatch + 1,
+        session: challengeSessionRef.current ? 'defi' : isBlacklistSession ? 'betes' : isTieBreakSession ? 'tiebreak' : 'lot',
+      });
     }
     wrongInputsRef.current = 0;
+    hesitationsRef.current = { faux: [], premiere: 0 };
+  };
+
+  /** La saisie du tirage : premiere frappe, et tout mot complet faux, meme efface sans etre propose. */
+  const suivreSaisie = (valeur: string) => {
+    setUserInput(valeur);
+    const h = hesitationsRef.current;
+    if (valeur && !h.premiere) h.premiere = Date.now();
+    if (valeur.length === currentRack.length && !allSolutions.includes(valeur) && !h.faux.includes(valeur)) h.faux.push(valeur);
   };
 
   const processWordSubmission = (inputWord: string) => {
@@ -1136,6 +1161,7 @@ export const ClubVerbsPage: React.FC = () => {
       // Si on est en session "Bêtes Noires", retirer le verbe maîtrisé
       if (isBlacklistSession && profile) {
         firebaseVerbsService.removeBlacklistedVerb(profile.slug, normalizedInput);
+        void noterSortieBetes(profile.slug, 'verbes', [normalizedInput]);
         setProfile((prev) =>
           prev ? { ...prev, blacklistedVerbs: (prev.blacklistedVerbs || []).filter((w) => w !== normalizedInput) } : null
         );
@@ -1161,6 +1187,7 @@ export const ClubVerbsPage: React.FC = () => {
       }
     } else {
       wrongInputsRef.current += 1;
+      if (!hesitationsRef.current.faux.includes(normalizedInput)) hesitationsRef.current.faux.push(normalizedInput);
       setTimeout(() => inputRef.current?.focus(), 10);
     }
   };
@@ -1187,6 +1214,7 @@ export const ClubVerbsPage: React.FC = () => {
     } else if ((isValidationSession || isTieBreakSession) && profile && targetWord) {
       // En certification ou tie-break, compiler automatiquement dans le Carnet des Bêtes Noires
       firebaseVerbsService.addBlacklistedVerb(profile.slug, targetWord);
+      void noterEntreeBetes(profile.slug, 'verbes', [targetWord]);
       setProfile((prev) => {
         if (!prev) return null;
         const currentList = prev.blacklistedVerbs || [];
@@ -1222,6 +1250,7 @@ export const ClubVerbsPage: React.FC = () => {
     setFoundSolutions([]);
     wordStartTimeRef.current = Date.now();
     wrongInputsRef.current = 0;
+    hesitationsRef.current = { faux: [], premiere: 0 };
 
     // L'avance automatique part d'un minuteur posé AVANT la mise à jour du score :
     // son validationScore ne compte pas encore le dernier tirage. On le rajoute ici,
@@ -2393,7 +2422,7 @@ export const ClubVerbsPage: React.FC = () => {
                     <VerbAnswerInput
                       key={`${selectedBatch}-${currentIndex}-${targetWord}`}
                       rack={currentRack} value={userInput} solutions={allSolutions} found={foundSolutions}
-                      inputRef={inputRef} onChange={setUserInput} onAnswer={processWordSubmission}
+                      inputRef={inputRef} onChange={suivreSaisie} onAnswer={processWordSubmission}
                     />
                   ) : (
                     /* Révélation de la Solution */

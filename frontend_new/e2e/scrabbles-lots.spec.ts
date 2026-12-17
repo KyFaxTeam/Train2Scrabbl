@@ -63,6 +63,31 @@ test('un tirage passe : les mots s’affichent et on enchaine', async ({ page })
     await expect(page.getByText('Tirage 2 / 30')).toBeVisible();
 });
 
+test('scrabble trouve : 1,5 s de lecture par autre mot, puis le tirage suivant sans perdre de point', async ({ page }) => {
+    test.setTimeout(120_000);
+    await entrer(page, '/scrabbles');
+    const lot = await solutions(page, 'sept');
+    await page.getByRole('button', { name: /Lancer la Certification/ }).click();
+    const jouer = async (i: number) => {
+        await expect(page.getByText(`Tirage ${i} / 30`)).toBeVisible();
+        const rack = tri((await page.getByTestId('verb-tile').allInnerTexts()).join(''));
+        const fiche = lot.find((f: { word: string }) => tri(f.word) === rack)!;
+        await page.getByTestId('verb-answer-form').locator('input').fill(fiche.word);
+        await expect(page.getByText('Scrabble trouvé, +50 points')).toBeVisible();
+        return fiche.mots.length - 1;
+    };
+    // L'ordre est tire au sort : avancer jusqu'a un tirage de 5 a 9 mots
+    let i = 1, autres = await jouer(i);
+    while (autres < 4 || autres > 8) { await page.keyboard.press('Enter'); autres = await jouer(++i); }
+    const debut = Date.now();
+    await expect(page.getByText(`Tirage ${i + 1} / 30`)).toBeVisible({ timeout: 20_000 });
+    const attente = Date.now() - debut;
+    expect(attente).toBeGreaterThan(autres * 1500);
+    expect(attente).toBeLessThan(autres * 1500 + 3000);
+    const session = await page.evaluate(() => JSON.parse(localStorage.getItem('cap125-local-db-v1')!).verb_mastery.sept_players.TESTEUR.activeSession);
+    expect(session).toMatchObject({ currentIndex: i, validationScore: i });
+});
+
 test('le programme Lettres cheres garde son format', async ({ page }) => {
     await entrer(page, '/cheres');
     await expect(page.getByText('Programme de 30 mots Lettres Chères')).toBeVisible();

@@ -4,6 +4,7 @@ import { FIREBASE_CONFIG, type PlayerVerbProfile, type WordStatsTree } from './f
 import { getBatchWords, TOTAL_BATCHES } from '../data/masterVerbsDb';
 import { PROGRAMMES } from '../data/programmesClub';
 import type { TrainingMode } from './trainingService';
+import { lireObligatoires } from './journalErreurs';
 
 /**
  * Ce que le joueur fait a l'entrainement, garde en base sous son pseudo :
@@ -31,8 +32,10 @@ export const NOM_CATEGORIE: Record<CleRevue, string> = {
 };
 
 export interface RevueLot {
-    /** Mot du lot -> date ou il a ete retrouve sur plateau. */
+    /** Mot du lot -> date ou il a ete retrouve sur plateau la premiere fois. */
     trouves?: Record<string, number>;
+    /** Mot du lot -> derniere fois retrouve : un mot obligatoire redevenu a faire se rejoue. */
+    revus?: Record<string, number>;
     /** Mot du lot -> nombre de grilles ratees ou passees avant de le trouver. */
     rates?: Record<string, number>;
     /** Mots dont le moteur n'a pas pu construire de grille : ils ne bloquent pas le lot. */
@@ -46,8 +49,10 @@ export interface EtatLot {
     lot: number;
     mots: string[];
     apprentissage: 'valide' | 'en-cours' | 'pas-appris';
-    /** Mots du lot rates a l'apprentissage (Betes Noires ou echec en test). */
-    ratesApprentissage: string[];
+    /** Mots obligatoires du lot (Betes, mot faux tape, longue attente), faits ou non. */
+    obligatoires: string[];
+    /** Obligatoires pas encore retrouves depuis leur derniere erreur : le lot reste cadenasse. */
+    aFaire: string[];
     revue: RevueLot | null;
 }
 
@@ -139,6 +144,25 @@ export function restants(mots: string[], revue: RevueLot | null): string[] {
     return mots.filter(m => !faits.has(cleMot(m)));
 }
 
+/**
+ * Les obligatoires du lot pas encore faits : pas retrouves sur plateau depuis leur
+ * derniere erreur. `oblig` : mot -> date de sa derniere erreur (lireObligatoires).
+ */
+export function obligatoiresAFaire(mots: string[], revue: RevueLot | null, oblig: Map<string, number>): string[] {
+    return mots.filter(m => {
+        const k = cleMot(m);
+        if (!oblig.has(k) || revue?.injouables?.[k]) return false;
+        const vu = Math.max(revue?.trouves?.[k] ?? 0, revue?.revus?.[k] ?? 0);
+        return !(vu > 0 && vu >= oblig.get(k)!);
+    });
+}
+
+/** Les mots a servir : jamais retrouves, plus les obligatoires a refaire. */
+export function aServir(mots: string[], revue: RevueLot | null, oblig: Map<string, number>): string[] {
+    const r = new Set([...restants(mots, revue), ...obligatoiresAFaire(mots, revue, oblig)]);
+    return mots.filter(m => r.has(m));
+}
+
 /** Retrouves du premier coup, sur les mots jouables du lot. */
 export function premierCoup(revue: RevueLot | null): { du1er: number; jouables: number } {
     const trouves = Object.keys(revue?.trouves ?? {});
@@ -155,6 +179,7 @@ export function appliquerIssue(cur: RevueLot | null, mots: string[], mot: string
     r.debut = r.debut ?? Date.now();
     if (issue === 'trouve') {
         r.trouves = { ...(r.trouves ?? {}), [k]: r.trouves?.[k] ?? Date.now() };
+        r.revus = { ...(r.revus ?? {}), [k]: Date.now() };
     } else if (issue === 'rate') {
         if (!r.trouves?.[k]) r.rates = { ...(r.rates ?? {}), [k]: (r.rates?.[k] ?? 0) + 1 };
     } else {
@@ -212,26 +237,22 @@ export async function lotAReviser(slug: string, cle: CleRevue): Promise<{ lot: n
     const d = base();
     if (!d || !slug) return null;
     try {
-        const [p, r] = await Promise.all([
-            get(ref(d, `verb_mastery/${cle === 'verbes' ? '' : `${cle}_`}players/${slug}`)),
+        const [r, oblig] = await Promise.all([
             get(ref(d, `verb_mastery/lot_reviews/${slug}/${cle}`)),
+            lireObligatoires(slug, cle),
         ]);
-        const profil = p.val() as PlayerVerbProfile | null;
         const revues = (r.val() ?? {}) as Record<string, RevueLot | null>;
-        const finie = (lot: number) => !!revues[lot]?.fin || restants(motsDuLot(cle, lot), revues[lot] ?? null).length === 0;
-
-        const derniere = (x: RevueLot) => Math.max(x.debut ?? 0, ...Object.values(x.trouves ?? {}));
-        const entamees = Object.entries(revues)
-            .filter((e): e is [string, RevueLot] => !!e[1]?.debut && !finie(Number(e[0])))
-            .sort(([, a], [, b]) => derniere(b) - derniere(a));
-        if (entamees.length > 0) return { lot: Number(entamees[0][0]), etat: entamees[0][1] };
-
-        const noires = new Set((profil?.blacklistedVerbs ?? []).map(cleMot));
-        const rates = [...new Set(profil?.validatedBatches ?? [])]
-            .map(lot => ({ lot, n: motsDuLot(cle, lot).filter(m => noires.has(cleMot(m))).length }))
-            .filter(x => x.n > 0 && !finie(x.lot))
-            .sort((a, b) => b.n - a.n || a.lot - b.lot);
-        return rates.length > 0 ? { lot: rates[0].lot, etat: null } : null;
+        // Seuls les lots qui ont encore des obligatoires cadenassent : le reste est facultatif
+        const lots: { lot: number; n: number; derniere: number }[] = [];
+        for (let lot = 1; lot <= nombreDeLots(cle); lot++) {
+            const n = obligatoiresAFaire(motsDuLot(cle, lot), revues[lot] ?? null, oblig).length;
+            if (n === 0) continue;
+            const x = revues[lot];
+            lots.push({ lot, n, derniere: x?.debut ? Math.max(x.debut, ...Object.values(x.revus ?? x.trouves ?? {})) : 0 });
+        }
+        // La revision commencee le plus recemment, sinon le lot qui en a le plus
+        lots.sort((a, b) => b.derniere - a.derniere || b.n - a.n || a.lot - b.lot);
+        return lots.length > 0 ? { lot: lots[0].lot, etat: revues[lots[0].lot] ?? null } : null;
     } catch {
         return null;
     }
@@ -272,16 +293,14 @@ export async function etatDesLots(slug: string, cle: CleRevue): Promise<EtatLot[
             return null;
         }
     };
-    const [profil, stats, revues] = await Promise.all([
+    const [profil, oblig, revues] = await Promise.all([
         lire<PlayerVerbProfile>(`verb_mastery/${prefixe}players/${slug}`),
-        statsDesMots(cle),
+        lireObligatoires(slug, cle),
         lire<Record<string, RevueLot>>(`verb_mastery/lot_reviews/${slug}/${cle}`),
     ]);
 
     const valides = new Set(profil?.validatedBatches ?? []);
     const enCours = (profil?.currentBatch ?? 0) + 1;
-    const noires = new Set((profil?.blacklistedVerbs ?? []).map(cleMot));
-    const echoue = (mot: string) => noires.has(cleMot(mot)) || (stats?.[mot]?.[slug]?.f ?? 0) > 0;
 
     const etats: EtatLot[] = [];
     for (let lot = 1; lot <= nombreDeLots(cle); lot++) {
@@ -290,7 +309,8 @@ export async function etatDesLots(slug: string, cle: CleRevue): Promise<EtatLot[
             lot,
             mots,
             apprentissage: valides.has(lot) ? 'valide' : lot === enCours ? 'en-cours' : 'pas-appris',
-            ratesApprentissage: mots.filter(echoue),
+            obligatoires: mots.filter(m => oblig.has(cleMot(m))),
+            aFaire: obligatoiresAFaire(mots, revues?.[lot] ?? null, oblig),
             revue: revues?.[lot] ?? null,
         });
     }

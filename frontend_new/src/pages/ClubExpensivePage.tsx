@@ -45,6 +45,7 @@ import {
   type ActiveSessionData,
 } from '../services/firebaseExpensiveService';
 import { noterTirage } from '../services/statsJoueur';
+import { noterCarnet, noterEntreeBetes, noterPassage, noterSortieBetes } from '../services/journalErreurs';
 import { addXP as addXPToDb, updateStreak } from '../services/learningStore';
 import { JaugeClub, useHautDePage } from '../components/Club/JaugeClub';
 import { CodexFiches } from '../components/Codex/CodexDense';
@@ -301,6 +302,8 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
   const solutionPanelRef = useRef<HTMLDivElement | null>(null);
   const wordStartTimeRef = useRef<number>(Date.now());
   const wrongInputsRef = useRef<number>(0);
+  /** Le tirage en cours : mots faux tapes, et l'instant de la premiere frappe. */
+  const hesitationsRef = useRef<{ faux: string[]; premiere: number }>({ faux: [], premiere: 0 });
   const totalTimeSpentRef = useRef<number>(0);
   const drawResolvedRef = useRef<boolean>(false);
   const pantheonHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -511,6 +514,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     const current = profile.blacklistedVerbs || [];
     const next = current.includes(word) ? current.filter((w) => w !== word) : [...current, word];
     setProfile({ ...profile, blacklistedVerbs: next });
+    void noterCarnet(profile.slug, cle, current, next);
     await service.updateBlacklistedWords(profile.slug, next);
   };
 
@@ -518,6 +522,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     if (!profile) return;
     const next = (profile.blacklistedVerbs || []).filter((w) => w !== word);
     setProfile({ ...profile, blacklistedVerbs: next });
+    void noterSortieBetes(profile.slug, cle, [word]);
     await service.updateBlacklistedWords(profile.slug, next);
   };
 
@@ -564,6 +569,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     drawResolvedRef.current = false;
     wordStartTimeRef.current = Date.now();
     wrongInputsRef.current = 0;
+    hesitationsRef.current = { faux: [], premiere: 0 };
     totalTimeSpentRef.current = 0;
     setActiveTab('training');
     setScreenMode('quiz');
@@ -580,9 +586,18 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     }
   };
 
+  /** Les ratés entrent au carnet des Bêtes Noires (sans doublon), tout de suite : un lot quitté en route les garde. */
+  const garderRates = async (mots: string[]) => {
+    if (!profile || mots.length === 0) return;
+    void noterEntreeBetes(profile.slug, cle, mots);
+    const carnet = await service.addToBlacklist(profile.slug, mots);
+    if (carnet.length > 0) setProfile((prev) => (prev ? { ...prev, blacklistedVerbs: carnet } : null));
+  };
+
   // Reprise de session
   const handleResumeSession = () => {
     if (!progressSession) return;
+    void garderRates(progressSession.sessionErrors || []);
     setSelectedBatch(progressSession.batchIndex);
     setSessionWords(progressSession.sessionWords);
     setCurrentIndex(progressSession.currentIndex);
@@ -599,6 +614,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     drawResolvedRef.current = false;
     wordStartTimeRef.current = Date.now();
     wrongInputsRef.current = 0;
+    hesitationsRef.current = { faux: [], premiere: 0 };
     totalTimeSpentRef.current = 0;
     setScreenMode('quiz');
   };
@@ -627,6 +643,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     drawResolvedRef.current = false;
     wordStartTimeRef.current = Date.now();
     wrongInputsRef.current = 0;
+    hesitationsRef.current = { faux: [], premiere: 0 };
     setScreenMode('quiz');
   };
 
@@ -650,6 +667,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     drawResolvedRef.current = false;
     wordStartTimeRef.current = Date.now();
     wrongInputsRef.current = 0;
+    hesitationsRef.current = { faux: [], premiere: 0 };
     setActiveTab('training');
     setScreenMode('quiz');
   };
@@ -664,13 +682,8 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
       persistActiveSession(profile.slug, null);
     }
 
-    // Ajout automatique des erreurs aux Bêtes Noires
-    if (profile && finalErrors.length > 0 && !isBlacklistSession) {
-      const updatedBl = await service.addToBlacklist(profile.slug, finalErrors);
-      if (updatedBl.length > 0) {
-        setProfile((prev) => (prev ? { ...prev, blacklistedVerbs: updatedBl } : null));
-      }
-    }
+    // Deja fait a chaque raté ; repris ici si la connexion avait manqué
+    if (!isBlacklistSession) await garderRates(finalErrors);
 
     if (isBlacklistSession) {
       if (finalScore > 0) playChime('victory');
@@ -770,6 +783,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     drawResolvedRef.current = false;
     wordStartTimeRef.current = Date.now();
     wrongInputsRef.current = 0;
+    hesitationsRef.current = { faux: [], premiere: 0 };
 
     if (profile && !isTieBreakSession && !isBlacklistSession) {
       persistActiveSession(profile.slug, {
@@ -792,6 +806,27 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     if (!profile || !currentWord) return;
     void service.recordWordAttempt(profile.slug, currentWord, { failed: !trouve, wrongInputs: wrongInputsRef.current, seconds: secondes });
     void noterTirage(profile.slug, cle, trouve, secondes);
+    const h = hesitationsRef.current;
+    void noterPassage(profile.slug, cle, currentWord, {
+      ok: trouve, s: secondes, faux: h.faux,
+      attente: h.premiere ? (h.premiere - wordStartTimeRef.current) / 1000 : secondes,
+      lot: isBlacklistSession ? undefined : selectedBatch + 1,
+      session: isBlacklistSession ? 'betes' : isTieBreakSession ? 'tiebreak' : 'lot',
+    });
+  };
+
+  /** La saisie du tirage : premiere frappe, et tout mot complet faux, meme efface sans etre propose. */
+  const suivreSaisie = (valeur: string) => {
+    setUserInput(valeur);
+    const h = hesitationsRef.current;
+    if (valeur && !h.premiere) h.premiere = Date.now();
+    if (valeur.length === currentRack.length && !currentExpectedSolutions.includes(valeur) && !h.faux.includes(valeur)) h.faux.push(valeur);
+  };
+
+  // Scrabbles : le temps de lire les mots du tirage qu'on n'a pas trouvés, avant de passer au suivant
+  const tempsDeLecture = (trouve: boolean) => {
+    const aLire = scrabbles ? currentExpectedSolutions.length - (trouve ? 1 : 0) : 0;
+    return Math.max(trouve ? 1100 : 3800, aLire && 1500 + aLire * 1500);
   };
 
   // Révélation d'échec
@@ -802,6 +837,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     const spent = (Date.now() - wordStartTimeRef.current) / 1000;
     totalTimeSpentRef.current += spent;
     noterFinTirage(false, spent);
+    if (currentWord && !isBlacklistSession) void garderRates([currentWord]);
     setShowSolution(true);
 
     const nextErrors = currentWord && !sessionErrors.includes(currentWord)
@@ -811,7 +847,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
 
     autoAdvanceRef.current = setTimeout(() => {
       advanceTurn(validationScore, nextErrors);
-    }, 3800);
+    }, tempsDeLecture(false));
   };
 
   // Traitement d'une réponse utilisateur
@@ -843,11 +879,11 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
         setShowSolution(true);
         autoAdvanceRef.current = setTimeout(() => {
           advanceTurn(nextScore, sessionErrors);
-          // Le temps de lire les autres mots du tirage
-        }, scrabbles && currentExpectedSolutions.length > 1 ? 3000 : 1100);
+        }, tempsDeLecture(true));
       }
     } else {
       wrongInputsRef.current += 1;
+      if (!hesitationsRef.current.faux.includes(clean)) hesitationsRef.current.faux.push(clean);
       playChime('wrong');
     }
   };
@@ -1367,7 +1403,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                       if (showSolution && !isPaused) {
                         autoAdvanceRef.current = setTimeout(() => {
                           advanceTurn(validationScore, sessionErrors);
-                        }, 2500);
+                        }, Math.max(2500, tempsDeLecture(foundSolutions.length > 0)));
                       } else {
                         setTimeout(() => inputRef.current?.focus(), 50);
                       }
@@ -1499,7 +1535,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                       solutions={currentExpectedSolutions}
                       found={foundSolutions}
                       inputRef={inputRef}
-                      onChange={setUserInput}
+                      onChange={suivreSaisie}
                       onAnswer={handleAnswer}
                       placeholder={T.saisie}
                       knownMessage="Mot admis au Scrabble, hors réponse attendue ici."

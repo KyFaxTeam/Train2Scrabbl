@@ -13,12 +13,13 @@ import { CheresBilan, CheresIntro } from '../components/Training/CheresUi';
 import { MotsRevises } from '../components/Training/MotsRevises';
 import { ChoixDuLot } from '../components/Training/ChoixDuLot';
 import {
-    appliquerIssue, lireRevue, lotAReviser, motsDuLot, noterGrilleDuLot, premierCoup, restants, CLE_DU_MODE,
+    aServir, appliquerIssue, cleMot, lireRevue, lotAReviser, motsDuLot, noterGrilleDuLot, obligatoiresAFaire, premierCoup, CLE_DU_MODE,
     type CleRevue, type EtatLot, type IssueGrille, type RevueLot,
 } from '../services/trainingProgressService';
 import { choisirMelange, garderSession, lireSession, melangeChoisi, marquerFinie, oublierSession, type SessionTraining } from '../services/trainingSession';
 import { PROGRAMMES } from '../data/programmesClub';
 import { noterExercice } from '../services/trainingHistory';
+import { lireObligatoires, ordreDuLot } from '../services/journalErreurs';
 import { MoveChecker } from '../engine/services/MoveChecker';
 import { LETTRES_CHERES, introCheresVue, leconDuTop, marquerIntroCheresVue, type LigneBilan } from '../components/Training/cheres';
 import { EngineWorkerClient, type InitProgress, type MoveReview } from '../engine/WorkerClient';
@@ -135,6 +136,10 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     const [revue, setRevue] = useState<{ cle: CleRevue; lot: number; mots: string[]; etat: RevueLot | null } | null>(null);
     // Lu par startNewBatch et nextPuzzle, appeles depuis des fermetures plus anciennes que le rendu
     const revueRef = useRef(revue);
+    /** Les obligatoires de la categorie du lot en revision : mot -> date de sa derniere erreur. */
+    const obligRef = useRef<{ cle: CleRevue; oblig: Map<string, number> } | null>(null);
+    /** Lot dont on vient de retrouver le dernier obligatoire : l'avis « passe au suivant ». */
+    const [lotValide, setLotValide] = useState<number | null>(null);
     const majRevue = (r: typeof revue) => { revueRef.current = r; setRevue(r); };
     const [revueFinie, setRevueFinie] = useState(false);
     const [voirLots, setVoirLots] = useState(false);
@@ -474,16 +479,18 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
             }
             EngineWorkerClient.getInstance().setProgressListener(setProgress);
 
-            // Revision d'un lot : une grille par mot encore a retrouver, dans le desordre.
+            // Revision d'un lot : une grille par mot encore a retrouver, les plus rates d'abord.
             // Les mots rates reviennent au lot suivant, jusqu'a ce que tout soit retrouve.
             let aReviser: string[] = [];
             if (r) {
                 const prets = new Set(reprise.map(p => p.revue?.mot));
-                aReviser = restants(r.mots, r.etat).filter(mot => !prets.has(mot));
-                for (let i = aReviser.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [aReviser[i], aReviser[j]] = [aReviser[j], aReviser[i]];
-                }
+                // Les mots les plus rates d'abord : Betes (meme resolues), passages rates, hesitations
+                // Les obligatoires d'abord (Betes, mots faux tapes, longues attentes), puis le facultatif
+                const oblig = await lireObligatoires(slug, r.cle);
+                if (batchToken.current !== token) return;
+                obligRef.current = { cle: r.cle, oblig };
+                const aFaire = new Set(obligatoiresAFaire(r.mots, r.etat, oblig).map(cleMot));
+                aReviser = ordreDuLot(aServir(r.mots, r.etat, oblig).filter(mot => !prets.has(mot)), aFaire, r.etat?.rates);
                 if (aReviser.length === 0 && reprise.length === 0) {
                     oublierSession(slug, m);
                     setRevueFinie(true);
@@ -685,7 +692,15 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     const noterIssue = async (cle: CleRevue, lot: number, mot: string, issue: IssueGrille) => {
         const cur = revueRef.current;
         if (!cur || cur.cle !== cle || cur.lot !== lot) return;
-        majRevue({ ...cur, etat: appliquerIssue(cur.etat, cur.mots, mot, issue) });
+        const etat = appliquerIssue(cur.etat, cur.mots, mot, issue);
+        majRevue({ ...cur, etat });
+        // Dernier obligatoire retrouve : le lot est valide, le reste est facultatif
+        const o = obligRef.current;
+        if (issue === 'trouve' && o?.cle === cle
+            && obligatoiresAFaire(cur.mots, cur.etat, o.oblig).length > 0
+            && obligatoiresAFaire(cur.mots, etat, o.oblig).length === 0) {
+            setLotValide(lot);
+        }
         const enBase = await noterGrilleDuLot(slug, cle, lot, mot, issue);
         const now = revueRef.current;
         if (enBase && now && now.cle === cle && now.lot === lot) majRevue({ ...now, etat: enBase });
@@ -717,6 +732,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     };
 
     const commencerRevue = (e: EtatLot) => {
+        setLotValide(null);
         const cle = CLE_DU_MODE[mode];
         if (!cle) return;
         setVoirLots(false);
@@ -1140,9 +1156,23 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         <CheresIntro connecte={!!pseudo} onStart={() => { marquerIntroCheresVue(); setIntroCheres(false); }} />
     ) : null;
 
+    const avisLotValide = lotValide !== null && (
+        <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-3" role="status" data-testid="training-lot-valide">
+            <div className="w-full max-w-sm rounded-2xl bg-white p-4 shadow-2xl ring-1 ring-emerald-200">
+                <p className="flex items-center gap-2 text-sm font-black text-emerald-700"><Trophy className="h-4 w-4" />Lot {lotValide} validé</p>
+                <p className="mt-1 text-xs text-slate-600">Tes obligatoires sont retrouvés : Bêtes, mots tapés faux, longues hésitations. Le reste du lot est facultatif, tu peux déjà passer au suivant.</p>
+                <div className="mt-3 flex gap-2">
+                    <button onClick={() => { setLotValide(null); setVoirLots(true); }} className="flex-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700">Lot suivant</button>
+                    <button onClick={() => setLotValide(null)} className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Continuer ce lot</button>
+                </div>
+            </div>
+        </div>
+    );
+
     const renderState = (content: React.ReactNode) => (
         <div className="h-full min-h-0 flex flex-col bg-slate-50">
             {introOverlay}
+            {avisLotValide}
             {voirMots && <MotsRevises onClose={() => setVoirMots(false)} />}
             {voirLots && CLE_DU_MODE[mode] && <ChoixDuLot cle={CLE_DU_MODE[mode]!} slug={slug} onChoisir={commencerRevue} onClose={() => setVoirLots(false)} onVoirMots={() => { setVoirLots(false); setVoirMots(true); }} onLibre={revue ? () => { setVoirLots(false); quitterRevue(); } : undefined} />}
             {(mode === 'cheres' && voirBilan) && <div className="shrink-0 flex items-center gap-2 border-b border-slate-200 bg-white px-3 h-11">
@@ -1374,6 +1404,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
             onTouchEnd={handleTouchEnd}
         >
             {introOverlay}
+            {avisLotValide}
             {voirMots && <MotsRevises onClose={() => setVoirMots(false)} />}
             {voirLots && CLE_DU_MODE[mode] && <ChoixDuLot cle={CLE_DU_MODE[mode]!} slug={slug} onChoisir={commencerRevue} onClose={() => setVoirLots(false)} onVoirMots={() => { setVoirLots(false); setVoirMots(true); }} onLibre={revue ? () => { setVoirLots(false); quitterRevue(); } : undefined} />}
             {/* En-tete */}

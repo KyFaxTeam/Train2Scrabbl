@@ -1,4 +1,4 @@
-import { getDueForReview } from './learningStore';
+import { betesAReviser } from './journalErreurs';
 import { EngineWorkerClient } from '../engine/WorkerClient';
 import { verbesCandidats, type VerbSource, type VerbCandidate } from './verbTargetsService';
 import { motsCheresCandidats, type ExpensiveSource } from './expensiveTargetsService';
@@ -164,8 +164,9 @@ const choisirConjugaisons = async (
 
 
 /**
- * Les mots a faire travailler : d'abord ceux que la repetition espacee reclame,
- * puis des scrabbles tires dans le lexique du moteur.
+ * Les tirages a faire travailler, tous pris au palier du joueur en 7 lettres : ses
+ * Betes noires (carnet, puis deja resolues), puis ses lots appris. Le lexique du
+ * moteur ne complete que s'il n'y a pas assez de fiches.
  *
  * La page ne lit plus `scrabble_dict.txt` (2,68 Mo bruts, 757 Ko gzip) : cet
  * index de tirages contient exactement 32 230 solutions de sept lettres, soit
@@ -177,28 +178,20 @@ const choisirConjugaisons = async (
 const choisirMots = async (size: number, worker: EngineWorkerClient): Promise<TargetWord[]> => {
     const cibles: TargetWord[] = [];
 
-    try {
-        const dues = await getDueForReview();
-        for (let i = dues.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [dues[i], dues[j]] = [dues[j], dues[i]];
-        }
-        for (const m of dues) {
-            if (cibles.length >= size) break;
-            // Les fiches d'avant la correction de la cle de repetition espacee
-            // ont un `word` vide : la cle etait decoupee en trois champs alors
-            // que l'entrainement n'en ecrivait que deux. Les servir revient a
-            // demander au moteur de construire un exercice pour la chaine vide,
-            // qui echoue quinze fois puis disparait sans un mot.
-            if (!m.word || m.word.length < 2) continue;
-            cibles.push({ word: m.word, draw: m.drawId || m.word });
-        }
-    } catch (e) {
-        console.warn('Revisions indisponibles, on tire dans le dictionnaire', e);
+    // D'abord ses Betes noires des 7 lettres, puis celles deja resolues. Avant, le
+    // training partait de la file de repetition commune a tous les modes, ou les
+    // conjugaisons ratees au training Verbes passaient devant les lots de 7 lettres.
+    for (const f of await betesDuProgramme('sept', Math.ceil(size * 0.6))) {
+        const mots = f.mots ?? [f.word];
+        const word = mots[Math.floor(Math.random() * mots.length)];
+        cibles.push({ word, draw: [...word].sort().join('') });
     }
 
-    // Puis les tirages des lots appris, trois au plus : le reste du lot reste au hasard
-    for (const f of fichesApprises('sept', Math.min(3, size - cibles.length))) {
+    // Puis les tirages des lots appris : le reste du lot reste au hasard
+    const dejaPris = new Set(cibles.map(c => c.draw));
+    for (const f of fichesApprises('sept', Math.max(0, size - cibles.length) + 3)) {
+        if (cibles.length >= size) break;
+        if (dejaPris.has([...f.word].sort().join(''))) continue;
         const mots = f.mots ?? [f.word];
         const word = mots[Math.floor(Math.random() * mots.length)];
         cibles.push({ word, draw: [...word].sort().join('') });
@@ -218,10 +211,31 @@ const choisirMots = async (size: number, worker: EngineWorkerClient): Promise<Ta
     return cibles;
 };
 
-/** Scrabbles de 8 lettres et plus : une lettre d'appui, ou un mot a rallonger. Des cibles en reserve si une grille echoue. */
-const choisirLongs = (size: number): TargetWord[] => fichesApprises('longs', size * 2).map((f) => (
-    { word: f.word, draw: resteAuChevalet(f.word, lettresPosees(f)), base: f.base }
-));
+/**
+ * Les fiches d'un programme du club qui ont ete des Betes noires du joueur : carnet
+ * actuel d'abord, puis les resolues, dans la limite de `combien`.
+ */
+const betesDuProgramme = async (cle: 'sept' | 'longs', combien: number) => {
+    const p = PROGRAMMES[cle];
+    let slug = '';
+    try { slug = p.service.slugify(localStorage.getItem('faizers_verb_user') || ''); } catch { /* sans compte */ }
+    if (!slug || combien <= 0) return [];
+    const betes = await betesAReviser(slug, cle).catch(() => []);
+    // Le carnet en entier, et une part des resolues : elles reviennent, sans tout prendre
+    const actuelles = betes.filter(b => !b.resolue);
+    const resolues = betes.filter(b => b.resolue).slice(0, Math.max(1, Math.ceil(combien / 3)));
+    return [...actuelles, ...resolues].slice(0, combien)
+        .map(b => p.fiche(b.mot)).filter((f): f is NonNullable<typeof f> => !!f);
+};
+
+/** Scrabbles de 8 lettres et plus : une lettre d'appui, ou un mot a rallonger. Ses Betes d'abord, des cibles en reserve si une grille echoue. */
+const choisirLongs = async (size: number): Promise<TargetWord[]> => {
+    const betes = await betesDuProgramme('longs', Math.ceil(size * 0.6));
+    const prises = new Set(betes.map(f => f.word));
+    return [...betes, ...fichesApprises('longs', size * 2).filter(f => !prises.has(f.word))].map((f) => (
+        { word: f.word, draw: resteAuChevalet(f.word, lettresPosees(f)), base: f.base }
+    ));
+};
 
 /**
  * Genere le lot d'exercices.
@@ -262,7 +276,7 @@ export const generateBatch = async (
     const cibles: TargetWord[] = revue ? await ciblesDuLot(revue, worker)
         : mode === 'libre'
         ? await choisirMots(size, worker)
-        : mode === 'longs' ? choisirLongs(size)
+        : mode === 'longs' ? await choisirLongs(size)
         : mode === 'cheres'
             ? (await cheresPromise!).map((c) => ({
                 word: c.word,

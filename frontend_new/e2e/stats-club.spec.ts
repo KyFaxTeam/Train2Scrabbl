@@ -41,7 +41,7 @@ test('Stats montre les quatre catégories, par date', async ({ page }, info) => 
         } },
     });
     await page.goto('/stats');
-    await expect(page.getByTestId('stats-place-verbes')).toContainText('3/125');
+    await expect(page.getByTestId('stats-place-verbes')).toContainText('3/125', { timeout: 20_000 });
     await expect(page.getByTestId('stats-place-verbes')).toContainText('Lot 4 · 11/30');
     await expect(page.getByTestId('stats-place-verbes')).toContainText('Plateau lot 2 · 1/30');
     await expect(page.getByTestId('stats-place-longs')).toContainText('Lot 1 · à commencer');
@@ -77,9 +77,10 @@ for (const { url, cle, section, bouton } of [
     { url: '/verbs', cle: 'verbes', section: 'players', bouton: /Lancer la Certification|Certification/ },
     { url: '/cheres', cle: 'cheres', section: 'cheres_players', bouton: /Lancer la Certification|Certification/ },
     { url: '/scrabbles', cle: 'sept', section: 'sept_players', bouton: /Lancer la Certification|Certification/ },
+    { url: '/scrabbles/8', cle: 'longs', section: 'longs_players', bouton: /Lancer la Certification|Certification/ },
 ]) {
-    test(`${url} : un tirage raté compte une fois dans Stats`, async ({ page }) => {
-        test.setTimeout(70_000);
+    test(`${url} : un tirage raté compte une fois dans Stats et entre aux Bêtes Noires`, async ({ page }) => {
+        test.setTimeout(100_000);
         await semer(page, { [section]: { ALEX: profil({}) } });
         await page.goto(url);
         await page.getByRole('button', { name: bouton }).first().click();
@@ -87,9 +88,17 @@ for (const { url, cle, section, bouton } of [
             const a = JSON.parse(localStorage.getItem('cap125-local-db-v1') || '{}').verb_mastery?.activite?.ALEX ?? {};
             return (Object.values(a)[0] as Record<string, { n: number; ok: number }> | undefined)?.[c] ?? null;
         }, cle);
-        // Le tirage va au bout de son temps (18 ou 25 s)
-        await expect.poll(compte, { timeout: 40_000 }).toMatchObject({ n: 1, ok: 0 });
+        // Le tirage va au bout de son temps (18, 25 ou 40 s)
+        await expect.poll(compte, { timeout: 60_000 }).toMatchObject({ n: 1, ok: 0 });
         await page.waitForTimeout(1500);
         expect(await compte()).toMatchObject({ n: 1, ok: 0 });
+
+        // Le lot quitté en route : le raté est déjà au carnet, une seule fois
+        const carnet = () => page.evaluate((s) => JSON.parse(localStorage.getItem('cap125-local-db-v1')!).verb_mastery[s].ALEX.blacklistedVerbs ?? [], section) as Promise<string[]>;
+        await expect.poll(async () => (await carnet()).length).toBe(1);
+        await page.getByRole('button', { name: /Quitter le lot/ }).click();
+        await page.getByRole('button', { name: /Bêtes/ }).first().click();
+        await expect(page.getByText((await carnet())[0], { exact: true }).first()).toBeVisible();
+        expect(await carnet()).toHaveLength(1);
     });
 }
