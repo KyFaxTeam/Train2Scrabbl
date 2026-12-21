@@ -28,6 +28,41 @@ interface Couloir {
 
 const cle = (row: number, col: number) => `${row},${col}`;
 
+/** Les 100 lettres du Scrabble francais, sans les deux jokers. */
+const SAC: Readonly<Record<string, number>> = {
+    A: 9, B: 2, C: 2, D: 3, E: 15, F: 2, G: 2, H: 2, I: 8, J: 1, K: 1, L: 5, M: 3,
+    N: 6, O: 6, P: 2, Q: 1, R: 6, S: 6, T: 6, U: 6, V: 2, W: 1, X: 1, Y: 1, Z: 1,
+};
+
+/**
+ * Ce qui reste dans le sac une fois `lettres` sorties. Peut etre negatif : KAYAK
+ * a deux K pour un seul dans le sac. Le mot a trouver passe quand meme, mais rien
+ * d'autre ne reprend alors cette lettre.
+ */
+const resteDuSac = (lettres: Iterable<string>): Record<string, number> => {
+    const reste: Record<string, number> = { ...SAC };
+    for (const l of lettres) reste[l] = (reste[l] ?? 0) - 1;
+    return reste;
+};
+
+/**
+ * Les lettres que `placement` ajoute sortent-elles encore du sac ? `avecCible`
+ * porte la grille ET le mot a trouver, donc aussi les lettres du chevalet : les
+ * deux partagent le meme sac, comme en partie.
+ */
+const tientDansLeSac = (placement: Placement, avecCible: Board, reste: Record<string, number>): boolean => {
+    const pris: Record<string, number> = {};
+    for (let k = 0; k < placement.mot.length; k++) {
+        const r = placement.position[0] + (placement.direction === 'V' ? k : 0);
+        const c = placement.position[1] + (placement.direction === 'H' ? k : 0);
+        if (avecCible.getLetter(r, c) !== null) continue;
+        const l = placement.mot[k];
+        pris[l] = (pris[l] ?? 0) + 1;
+        if (pris[l] > (reste[l] ?? 0)) return false;
+    }
+    return true;
+};
+
 
 /**
  * Construction d'un plateau d'entrainement.
@@ -225,6 +260,7 @@ export class NaturalFlow {
     ): string | null {
         const vertical = couloir.direction === 'V';
         const taille = grille.size;
+        const reste = resteDuSac(NaturalFlow._lettres(avecCible));
 
         // Rallonge : l'accroche est le mot de base lui-meme, pose dans le couloir
         if (couloir.baseDebut !== undefined && couloir.baseLongueur) {
@@ -282,6 +318,7 @@ export class NaturalFlow {
                         position: [debutRow, debutCol],
                         direction: vertical ? 'H' : 'V',
                     };
+                    if (!tientDansLeSac(placement, avecCible, reste)) continue;
 
                     NaturalFlow._appliquerPlacement(grille, placement);
                     NaturalFlow._appliquerPlacement(avecCible, placement);
@@ -337,7 +374,7 @@ export class NaturalFlow {
                             break;
                         }
                     }
-                    if (!libre) continue;
+                    if (!libre || !tientDansLeSac(placement, avecCible, reste)) continue;
 
                     NaturalFlow._appliquerPlacement(grille, placement);
                     NaturalFlow._appliquerPlacement(avecCible, placement);
@@ -386,6 +423,7 @@ export class NaturalFlow {
                 grille,
                 new WordValidator(lexicon, grille),
                 new WordValidator(lexicon, avecCible),
+                avecCible,
                 candidats,
                 interdites
             );
@@ -438,12 +476,13 @@ export class NaturalFlow {
                 .concat(wordPool.getMotsMoyens(80), wordPool.getMotsLongs(40));
             const v = new WordValidator(lexicon, grille);
             const vc = new WordValidator(lexicon, avecCible);
+            const reste = resteDuSac(NaturalFlow._lettres(avecCible));
 
             let meilleur: Placement | null = null;
             let meilleureDistance = actuelle;
             const couvrants: Placement[] = [];
             for (const mot of candidats) {
-                for (const p of NaturalFlow._genererPlacementsPourMot(mot, grille, v, vc, interdites)) {
+                for (const p of NaturalFlow._genererPlacementsPourMot(mot, grille, v, vc, avecCible, reste, interdites)) {
                     const d = distance(p);
                     if (d === 0) couvrants.push(p);
                     else if (d < meilleureDistance) {
@@ -481,13 +520,15 @@ export class NaturalFlow {
         grille: Board,
         validator: WordValidator,
         validatorAvecCible: WordValidator,
+        avecCible: Board,
         candidats: string[],
         interdites: Set<string>
     ): Placement | null {
+        const reste = resteDuSac(NaturalFlow._lettres(avecCible));
         const placementsValides: { placement: Placement; score: number }[] = [];
 
         for (const mot of candidats) {
-            for (const placement of NaturalFlow._genererPlacementsPourMot(mot, grille, validator, validatorAvecCible, interdites)) {
+            for (const placement of NaturalFlow._genererPlacementsPourMot(mot, grille, validator, validatorAvecCible, avecCible, reste, interdites)) {
                 placementsValides.push({ placement, score: NaturalFlow._scoreNaturalitePlacement(placement, grille) });
             }
         }
@@ -504,6 +545,8 @@ export class NaturalFlow {
         grille: Board,
         validator: WordValidator,
         validatorAvecCible: WordValidator,
+        avecCible: Board,
+        reste: Record<string, number>,
         interdites: Set<string>
     ): Placement[] {
         const placements: Placement[] = [];
@@ -519,6 +562,7 @@ export class NaturalFlow {
                 const c = col + (vertical ? 0 : k);
                 if (interdites.has(cle(r, c))) return;
             }
+            if (!tientDansLeSac({ mot, position: [row, col], direction }, avecCible, reste)) return;
 
             const coup = {
                 word: mot,
@@ -558,6 +602,10 @@ export class NaturalFlow {
         }
 
         return placements;
+    }
+
+    private static _lettres(grille: Board): string[] {
+        return grille.grid.flat().filter((l): l is string => l !== null);
     }
 
     private static _getOccupiedCells(grille: Board): [number, number][] {
@@ -620,9 +668,8 @@ export class NaturalFlow {
     }
 
     /**
-     * Sac de lettres pour completer le chevalet d'un mot court : la distribution
-     * du Scrabble francais, sans les lettres cheres (une seule par chevalet, celle
-     * du mot cible) ni les jokers.
+     * Ce qui complete le chevalet d'un mot court : des lettres du sac, sans les
+     * lettres cheres (une seule par chevalet, celle du mot cible) ni les jokers.
      *
      * Avant, les jetons d'appoint venaient de neuf consonnes « inertes »
      * (B C D F G H M P V) : des chevalets comme ACCCGUX, ou le mot cible
@@ -630,33 +677,34 @@ export class NaturalFlow {
      * chevalet ressemble a une vraie partie, et c'est le moteur (findBestMove,
      * exact) qui garantit que le mot a lettre chere reste le top.
      */
-    private static readonly SAC_APPOINT =
-        'AAAAAAAAA' + 'BB' + 'CC' + 'DDD' + 'EEEEEEEEEEEEEEE' + 'FF' + 'GG' + 'HH' + 'IIIIIIII' +
-        'LLLLL' + 'MMM' + 'NNNNNN' + 'OOOOOO' + 'PP' + 'RRRRRR' + 'SSSSSS' + 'TTTTTT' + 'UUUUUU' + 'VV';
+    private static readonly CHERES = new Set(['J', 'K', 'Q', 'W', 'X', 'Y', 'Z']);
     private static readonly VOYELLES = new Set(['A', 'E', 'I', 'O', 'U', 'Y']);
 
     /**
      * Complete le mot court en un chevalet de sept lettres, equilibre comme en
-     * partie : deux a quatre voyelles, jamais trois fois la meme lettre.
+     * partie : deux a quatre voyelles, jamais trois fois la meme lettre. Les
+     * lettres sortent de `reste`, le sac une fois la grille et le mot poses.
+     * Null si ce sac ne permet plus un tel chevalet.
      */
-    static chevaletRealiste(word: string, alea: () => number = Math.random): string[] {
+    static chevaletRealiste(word: string, reste: Record<string, number> = resteDuSac(word)): string[] | null {
         const rack = [...word];
-        const compte = (ch: string) => rack.filter(c => c === ch).length;
-        const voyelles = () => rack.filter(c => NaturalFlow.VOYELLES.has(c)).length;
-        const sac = NaturalFlow.SAC_APPOINT;
-        let garde = 0;
-        while (rack.length < 7 && garde++ < 500) {
-            const ch = sac[Math.floor(alea() * sac.length)];
+        const sac = { ...reste };
+        while (rack.length < 7) {
+            const v = rack.filter(c => NaturalFlow.VOYELLES.has(c)).length;
             const restantes = 7 - rack.length;
-            const v = voyelles();
-            const estVoyelle = NaturalFlow.VOYELLES.has(ch);
-            if (compte(ch) >= 2) continue;
-            // Trop de voyelles a venir, ou plus assez de place pour en mettre deux
-            if (estVoyelle && v >= 4) continue;
-            if (!estVoyelle && v + restantes - 1 < 2) continue;
-            rack.push(ch);
+            const jouables = Object.keys(sac).filter(ch => {
+                if (sac[ch] <= 0 || NaturalFlow.CHERES.has(ch)) return false;
+                if (rack.filter(c => c === ch).length >= 2) return false;
+                // Trop de voyelles a venir, ou plus assez de place pour en mettre deux
+                return NaturalFlow.VOYELLES.has(ch) ? v < 4 : v + restantes - 1 >= 2;
+            });
+            // Chaque jeton du sac a la meme chance de sortir
+            let k = Math.floor(Math.random() * jouables.reduce((t, ch) => t + sac[ch], 0));
+            const tire = jouables.find(ch => (k -= sac[ch]) < 0);
+            if (!tire) return null;
+            sac[tire]--;
+            rack.push(tire);
         }
-        while (rack.length < 7) rack.push('E');
         return rack.sort();
     }
 
@@ -727,8 +775,10 @@ export class NaturalFlow {
                 // tous les coups jouables, calcule exactement par findBestMove. Pas
                 // de repli : un exercice dont le top serait un autre coup enseignerait
                 // le mauvais reflexe, on refait plutot le plateau.
+                const reste = resteDuSac(NaturalFlow._lettres(avecCible));
                 for (let essai = 0; essai < NaturalFlow.CHEVALETS_PAR_PLATEAU && !isTop; essai++) {
-                    const rack = NaturalFlow.chevaletRealiste(motCible);
+                    const rack = NaturalFlow.chevaletRealiste(motCible, reste);
+                    if (!rack) break;
                     const poses = checker
                         .findPlacements(motCible, rack)
                         .filter(p => p.tilesUsed === motCible.length);

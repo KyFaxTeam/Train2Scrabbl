@@ -55,7 +55,7 @@ test('findBestMove matches an exhaustive search on generated boards', () => {
 
 test('realistic racks: seven letters, 2 to 4 vowels, never three of a kind', () => {
     for (let i = 0; i < 300; i++) {
-        const rack = NaturalFlow.chevaletRealiste(['KA', 'ZOO', 'QUAI', 'JUDOKA', 'WU'][i % 5]);
+        const rack = NaturalFlow.chevaletRealiste(['KA', 'ZOO', 'QUAI', 'JUDOKA', 'WU'][i % 5])!;
         expect(rack).toHaveLength(7);
         const vowels = rack.filter(c => 'AEIOUY'.includes(c)).length;
         expect(vowels).toBeGreaterThanOrEqual(2);
@@ -80,4 +80,27 @@ test('generated exercises: the costly-letter word is the true top of the grid', 
         const top = MoveChecker.fromGrid(lexicon, s.grille).findBestMove(s.tirage);
         expect(s.meilleurScore, `${cible} / ${s.tirage.join('')}`).toBe(top!.score);
     }
+});
+
+test('grille et chevalet sortent du meme sac : jamais deux Y ni trois C', () => {
+    test.setTimeout(120_000);
+    const SAC = 'AAAAAAAAABBCCDDDEEEEEEEEEEEEEEEFFGGHHIIIIIIIIJKLLLLLMMMNNNNNNOOOOOOPPQRRRRRRSSSSSSTTTTTTUUUUUUVVWXYZ';
+    const combien = (lettres: string[], l: string) => lettres.filter(c => c === l).length;
+    let grilles = 0;
+    // 7 lettres, 8 lettres (une deja posee), rallonge, lettres cheres ; KAYAK demande lui-meme deux K
+    for (const [cible, tirage, base] of [
+        ['CROYANT', 'ACNORTY'], ['PHYSIQUE', 'EHIPQSU'], ['REMPLACEMENT', 'EEMMNRT', 'PLACE'], ['YEUX', 'EUXY'], ['KAYAK', 'AAKKY'],
+    ] as const) {
+        for (let i = 0; i < 15; i++) {
+            const s = NaturalFlow.genererSituationNaturelle(cible, [...tirage], lexicon, pool, undefined, base);
+            if (!s) continue;
+            grilles++;
+            const lettres = [...s.grille.flat().filter((c): c is string => c !== null), ...s.tirage];
+            for (const l of new Set(lettres)) {
+                const max = Math.max(combien([...SAC], l), combien([...cible], l));
+                expect(combien(lettres, l), `${cible} : ${l}`).toBeLessThanOrEqual(max);
+            }
+        }
+    }
+    expect(grilles).toBeGreaterThan(40);
 });
