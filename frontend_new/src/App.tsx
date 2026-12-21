@@ -63,7 +63,7 @@ function usePrechauffageMoteur() {
  * CAP 125, pendant le defi, garde sa page.
  */
 const DESTINATION_TRAINING: Record<string, string> = {
-  verbes: '/verbs', cap: '/verbs', cheres: '/cheres', libre: '/scrabbles', longs: '/scrabbles/8',
+  verbes: '/verbs', cap: '/verbs', cheres: '/cheres', libre: '/scrabbles', longs: '/scrabbles/8', courts: '/courts',
 };
 /** Le club ou mene l'adresse, ou null pour le training du CAP pendant le defi. */
 function destinationTraining(search: string): string | null {
@@ -103,6 +103,7 @@ const App: React.FC = () => {
             <Route path="/training" element={<TrainingRoute />} />
             <Route path="/verbs" element={<ClubVerbsPage />} />
             <Route path="/cheres" element={<ClubExpensivePage key="cheres" />} />
+            <Route path="/courts" element={<ClubExpensivePage key="courts" cle="courts" />} />
             <Route path="/scrabbles" element={<ClubExpensivePage key="sept" cle="sept" />} />
             <Route path="/scrabbles/8" element={<ClubExpensivePage key="longs" cle="longs" />} />
             <Route path="/challenges" element={<ChallengeHistoryPage />} />

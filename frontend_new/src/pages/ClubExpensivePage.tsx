@@ -37,8 +37,8 @@ import {
   normalizeStr,
   type ExpensiveLetter,
 } from '../data/expensiveWordsDb';
-import { PROGRAMMES, lettresPosees, resteAuChevalet, type CleProgramme, type FicheClub } from '../data/programmesClub';
-import { GuideScrabbles, LettresPosees, MotScrabble, TirageCard } from '../components/Scrabbles/ScrabblesUi';
+import { LOT_DES_COURANTS, PROGRAMMES, lettresPosees, resteAuChevalet, type CleProgramme, type FicheClub } from '../data/programmesClub';
+import { ClassementCourts, GuideScrabbles, LettresPosees, MotScrabble, TirageCard } from '../components/Scrabbles/ScrabblesUi';
 import {
   type PlayerExpensiveProfile,
   type ExpensiveActivityEvent,
@@ -62,7 +62,7 @@ type TabMode = 'training' | 'team' | 'blacklisted' | 'codex' | 'guide' | 'platea
 
 // Le plateau du Training ne se telecharge qu'a l'ouverture de son onglet
 const TrainingPage = lazy(() => import('./TrainingPage'));
-const MODE_DU_PROGRAMME = { cheres: 'cheres', sept: 'libre', longs: 'longs' } as const;
+const MODE_DU_PROGRAMME = { cheres: 'cheres', sept: 'libre', longs: 'longs', courts: 'courts' } as const;
 type ScreenMode = 'selector' | 'quiz' | 'summary';
 
 const CERT_PASS_SCORE = 30;
@@ -222,15 +222,19 @@ const MotCard: React.FC<React.ComponentProps<typeof WordRowCard>> = ({
 };
 
 /**
- * La page d'un programme du club : Lettres Chères, scrabbles de 7, scrabbles de 8 et +.
+ * La page d'un programme du club : Lettres Chères, 4 et 5 lettres, scrabbles de 7, scrabbles de 8 et +.
  * `cle` fixe le programme pour toute la vie du composant (App le remonte via `key`).
  */
 export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'cheres' }) => {
   const programme = PROGRAMMES[cle];
   const T = programme.textes;
   const service = programme.service;
-  const scrabbles = cle !== 'cheres';
+  const cheres = cle === 'cheres';
+  const courts = cle === 'courts';
+  const scrabbles = !cheres && !courts;
   const DRAW_SECONDS = programme.secondes;
+  const secondesPour = (word?: string) =>
+    DRAW_SECONDS + (programme.secondesParMot ?? 0) * Math.max(0, (word ? programme.solutions(word).length : 1) - 1);
   const MASTER_TIER_WORDS = programme.fichesMaitre;
   const MASTER_TIER_BATCHES = programme.lotsMaitre;
   const ELITE_TIER_WORDS = programme.fichesElite;
@@ -468,8 +472,8 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
         if (!matchWord && !matchRack) return false;
       }
       return true;
-    });
-  }, [codexSearch, codexLetter, codexLength, codexStatus, myValidatedWordsSet, blacklistSet]);
+    }).sort((a, b) => (courts ? a.length - b.length : 0));
+  }, [courts, programme, codexSearch, codexLetter, codexLength, codexStatus, myValidatedWordsSet, blacklistSet]);
 
   // Verrou séquentiel des lots
   const isBatchUnlocked = (target: number) => {
@@ -562,7 +566,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     setIsTieBreakSession(false);
     setIsBlacklistSession(false);
     setShowSolution(false);
-    setTimeLeft(DRAW_SECONDS);
+    setTimeLeft(secondesPour(shuffled[0]));
     setIsPaused(false);
     setAwayPaused(false);
     setUserInput('');
@@ -607,7 +611,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     setIsTieBreakSession(false);
     setIsBlacklistSession(false);
     setShowSolution(false);
-    setTimeLeft(DRAW_SECONDS);
+    setTimeLeft(secondesPour(progressSession.sessionWords[progressSession.currentIndex]));
     setIsPaused(false);
     setAwayPaused(false);
     setUserInput('');
@@ -660,7 +664,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     setIsTieBreakSession(false);
     setIsBlacklistSession(true);
     setShowSolution(false);
-    setTimeLeft(DRAW_SECONDS);
+    setTimeLeft(secondesPour(shuffled[0]));
     setIsPaused(false);
     setAwayPaused(false);
     setUserInput('');
@@ -779,7 +783,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     setFoundSolutions([]);
     setShowSolution(false);
     setUserInput('');
-    setTimeLeft(isTieBreakSession ? TIE_BREAK_SECONDS : DRAW_SECONDS);
+    setTimeLeft(isTieBreakSession ? TIE_BREAK_SECONDS : secondesPour(sessionWords[nextIdx]));
     drawResolvedRef.current = false;
     wordStartTimeRef.current = Date.now();
     wrongInputsRef.current = 0;
@@ -825,7 +829,8 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
 
   // Scrabbles : le temps de lire les mots du tirage qu'on n'a pas trouvés, avant de passer au suivant
   const tempsDeLecture = (trouve: boolean) => {
-    const aLire = scrabbles ? currentExpectedSolutions.length - (trouve ? 1 : 0) : 0;
+    const aLire = scrabbles ? currentExpectedSolutions.length - (trouve ? 1 : 0)
+      : courts && !trouve ? currentExpectedSolutions.length : 0;
     return Math.max(trouve ? 1100 : 3800, aLire && 1500 + aLire * 1500);
   };
 
@@ -1069,7 +1074,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
               short: 'Bêtes',
               badge: profile?.blacklistedVerbs?.length || 0,
             },
-            { id: 'codex' as TabMode, icon: BookOpen, label: scrabbles ? 'Codex' : 'Codex Lettres Chères', short: 'Codex' },
+            { id: 'codex' as TabMode, icon: BookOpen, label: cheres ? 'Codex Lettres Chères' : 'Codex', short: 'Codex' },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -1177,7 +1182,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                         {inPantheon ? (
                           <span className="bg-amber-400/15 text-amber-200 border border-amber-300/40 text-xs uppercase tracking-widest font-black px-3 py-1 rounded-full flex items-center gap-1.5">
                             <Crown className="w-3.5 h-3.5 text-amber-300 fill-amber-300 shrink-0" />
-                            Panthéon{scrabbles ? '' : ' 6L'} · Lot n°{selectedBatch + 1}
+                            Panthéon{cheres ? ' 6L' : ''} · Lot n°{selectedBatch + 1}
                           </span>
                         ) : (
                           <span className="bg-club-500/30 text-club-200 border border-club-400/30 text-xs uppercase tracking-widest font-black px-3 py-1 rounded-full">
@@ -1191,13 +1196,15 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                         )}
                       </div>
                       <h2 className="text-2xl sm:text-3xl font-black tracking-tight">
-                        {inPantheon
+                        {courts && selectedBatch + 1 >= LOT_DES_COURANTS
+                          ? 'Lot de fin : 30 tirages de mots courants'
+                          : inPantheon
                           ? T.titreElite
                           : T.titreLot}
                       </h2>
                       <p className="text-club-100/80 text-sm mt-1 max-w-xl">
-                        {!scrabbles && <>{currentBatchWords[0]?.length} à {currentBatchWords[currentBatchWords.length - 1]?.length} lettres • </>}
-                        {scrabbles ? T.descriptionLot : '30/30 pour valider le lot.'}
+                        {cheres && <>{currentBatchWords[0]?.length} à {currentBatchWords[currentBatchWords.length - 1]?.length} lettres • </>}
+                        {cheres ? '30/30 pour valider le lot.' : T.descriptionLot}
                       </p>
                     </div>
 
@@ -1350,7 +1357,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                         <p className="text-xs text-slate-500 mt-0.5">
                           {isPantheonUnlocked
                             ? `Débloqué ! ${eliteValidatedCount}/${ELITE_TIER_BATCHES} lots Panthéon validés.`
-                            : `Valide les ${MASTER_TIER_BATCHES} lots du Palier 1 (${T.palier1}) pour accéder ${scrabbles ? 'à la suite' : 'aux 6 lettres'} (${masterValidatedCount}/${MASTER_TIER_BATCHES}).`}
+                            : `Valide les ${MASTER_TIER_BATCHES} lots du Palier 1 (${T.palier1}) pour accéder ${cheres ? 'aux 6 lettres' : 'à la suite'} (${masterValidatedCount}/${MASTER_TIER_BATCHES}).`}
                         </p>
                       </div>
                     </div>
@@ -1564,7 +1571,10 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                       )}
                       <div className="space-y-2 mb-3">
                         {!scrabbles && currentExpectedSolutions.map((sol) => {
-                          const info = programme.fiche(sol);
+                          const r = currentFiche?.rallonges?.[sol];
+                          const info = r && currentFiche
+                            ? { points: currentFiche.points, frontHooks: r.avant, backHooks: r.arriere, invariable: false }
+                            : programme.fiche(sol);
                           const wasFound = foundSolutions.includes(sol);
                           return (
                             <div
@@ -2120,6 +2130,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
         )}
         {activeTab === 'codex' && codexLot === null && (
           <div className="space-y-3">
+            {courts && <ClassementCourts programme={programme} />}
             <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 space-y-2.5">
               {/* Recherche mot ou tirage */}
               <div className="relative">
@@ -2135,7 +2146,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
               </div>
 
               {/* Filtre par Lettre Chère : une seule rangée, même sur téléphone */}
-              {!scrabbles && (
+              {cheres && (
                 <div className="grid grid-cols-8 gap-1">
                   {(['ALL', ...EXPENSIVE_LETTERS] as ('ALL' | ExpensiveLetter)[]).map((letter) => (
                     <button
@@ -2182,7 +2193,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
 
             <p className="px-1 text-xs text-slate-600">
               <strong>{filteredCodex.length.toLocaleString('fr-FR')}</strong> {unites(filteredCodex.length)}.{' '}
-              {cle === 'sept' ? 'Touche une ligne pour la 8e lettre et les définitions.' : scrabbles ? 'Touche une ligne pour les définitions.' : '←R : une lettre devant. →S : une lettre derrière. Touche un mot pour sa définition.'}
+              {cle === 'sept' ? 'Touche une ligne pour la 8e lettre et les définitions.' : courts ? 'Lettres du tirage, puis ses mots. Touche une ligne pour les rallonges et les définitions.' : scrabbles ? 'Touche une ligne pour les définitions.' : '←R : une lettre devant. →S : une lettre derrière. Touche un mot pour sa définition.'}
             </p>
 
             {filteredCodex.length === 0 ? (
@@ -2204,8 +2215,8 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
         {/* ============================================================ */}
         {/* ONGLET 5 : GUIDE & STRATÉGIE                                 */}
         {/* ============================================================ */}
-        {activeTab === 'guide' && scrabbles && <GuideScrabbles programme={programme} />}
-        {activeTab === 'guide' && !scrabbles && (
+        {activeTab === 'guide' && !cheres && <GuideScrabbles programme={programme} />}
+        {activeTab === 'guide' && cheres && (
           <div className="space-y-6">
             {/* Barème des 7 lettres chères */}
             <div className="bg-white rounded-3xl border border-slate-200 p-5 sm:p-6 shadow-sm">

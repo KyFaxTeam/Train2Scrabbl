@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { BarChart2, ChevronLeft, ChevronRight, Compass, Flame, Diamond, Sparkles } from 'lucide-react';
+import { BarChart2, ChevronLeft, ChevronRight, Compass, Flame, Diamond, Puzzle, Sparkles } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useAppStore } from '../../store/useAppStore';
 import { clsx } from 'clsx';
@@ -13,6 +13,7 @@ export const Sidebar: React.FC = () => {
         { path: '/arena', icon: Compass, label: 'The Arena' },
         { path: '/verbs', icon: Flame, label: 'Verbes Club' },
         { path: '/cheres', icon: Diamond, label: 'Lettres Chères' },
+        { path: '/courts', icon: Puzzle, label: '4 et 5 lettres' },
         { path: '/scrabbles', icon: Sparkles, label: 'Scrabbles' },
         { path: '/stats', icon: BarChart2, label: 'Stats' },
     ];

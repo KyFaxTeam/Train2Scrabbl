@@ -144,6 +144,16 @@ export const CodexFiches: React.FC<{
               {[...f.backHooks].map((c) => <MotScrabble key={`b${c}`} mot={f.word + c} base={f.word} />)}
             </div>
           ) : <p className="text-xs text-slate-600">Aucune lettre ne le rallonge.</p>)}
+          {f.rallonges && f.mots?.map((m) => {
+            const r = f.rallonges![m];
+            return (
+              <div key={m} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="text-xs text-slate-600">{m}{r.avant || r.arriere ? ' :' : ' : aucune lettre ne le rallonge.'}</span>
+                {[...r.avant].map((c) => <MotScrabble key={`a${c}`} mot={c + m} base={m} />)}
+                {[...r.arriere].map((c) => <MotScrabble key={`b${c}`} mot={m + c} base={m} />)}
+              </div>
+            );
+          })}
           {f.mots && !f.base && f.length === 7 && <Extensions tirage={resteAuChevalet(f.word, '')} />}
           <button
             type="button"

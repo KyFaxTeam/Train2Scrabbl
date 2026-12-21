@@ -35,7 +35,7 @@ class FirebaseExpensiveService {
   private readonly wordStatsPath: string;
   private readonly trainingStatsPath: string;
 
-  /** Un programme du club = un prefixe : `cheres`, `sept`, `longs`. */
+  /** Un programme du club = un prefixe : `cheres`, `sept`, `longs`, `courts`. */
   constructor(prefixe: string) {
     this.prefixe = prefixe;
     this.playersPath = `verb_mastery/${prefixe}_players`;
@@ -458,3 +458,4 @@ class FirebaseExpensiveService {
 export const firebaseExpensiveService = new FirebaseExpensiveService('cheres');
 export const firebaseSeptService = new FirebaseExpensiveService('sept');
 export const firebaseLongsService = new FirebaseExpensiveService('longs');
+export const firebaseCourtsService = new FirebaseExpensiveService('courts');

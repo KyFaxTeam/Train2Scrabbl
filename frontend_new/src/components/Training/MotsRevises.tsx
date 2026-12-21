@@ -4,7 +4,7 @@ import { BookOpenCheck, Check, Loader2, Search, SkipForward, X } from 'lucide-re
 import { motsRevises, type MotRevise, type StatutExercice } from '../../services/trainingHistory';
 import type { TrainingMode } from '../../services/trainingService';
 
-const MODE_COURT: Record<TrainingMode, string> = { cap: 'CAP', verbes: 'Verbes', cheres: 'Chères', libre: '7 L', longs: '8 L+' };
+const MODE_COURT: Record<TrainingMode, string> = { cap: 'CAP', verbes: 'Verbes', cheres: 'Chères', libre: '7 L', longs: '8 L+', courts: '4-5 L' };
 
 type Filtre = 'tous' | StatutExercice;
 

@@ -76,6 +76,7 @@ test('sans pseudo, Stats le propose', async ({ page }) => {
 for (const { url, cle, section, bouton } of [
     { url: '/verbs', cle: 'verbes', section: 'players', bouton: /Lancer la Certification|Certification/ },
     { url: '/cheres', cle: 'cheres', section: 'cheres_players', bouton: /Lancer la Certification|Certification/ },
+    { url: '/courts', cle: 'courts', section: 'courts_players', bouton: /Lancer la Certification|Certification/ },
     { url: '/scrabbles', cle: 'sept', section: 'sept_players', bouton: /Lancer la Certification|Certification/ },
     { url: '/scrabbles/8', cle: 'longs', section: 'longs_players', bouton: /Lancer la Certification|Certification/ },
 ]) {

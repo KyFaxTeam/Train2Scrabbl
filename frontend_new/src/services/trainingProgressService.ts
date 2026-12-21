@@ -20,15 +20,15 @@ import { lireObligatoires } from './journalErreurs';
  *   l'onglet Membres lit pour tout le club sans telecharger chaque grille.
  */
 
-/** Les quatre programmes revisables sur plateau. */
-export type CleRevue = 'verbes' | 'cheres' | 'sept' | 'longs';
+/** Les programmes revisables sur plateau. */
+export type CleRevue = 'verbes' | 'cheres' | 'sept' | 'longs' | 'courts';
 
 export const CLE_DU_MODE: Partial<Record<TrainingMode, CleRevue>> = {
-    verbes: 'verbes', cheres: 'cheres', libre: 'sept', longs: 'longs',
+    verbes: 'verbes', cheres: 'cheres', libre: 'sept', longs: 'longs', courts: 'courts',
 };
 
 export const NOM_CATEGORIE: Record<CleRevue, string> = {
-    verbes: 'Verbes', cheres: 'Lettres chères', sept: '7 lettres', longs: '8 lettres et +',
+    verbes: 'Verbes', cheres: 'Lettres chères', sept: '7 lettres', longs: '8 lettres et +', courts: '4 et 5 lettres',
 };
 
 export interface RevueLot {

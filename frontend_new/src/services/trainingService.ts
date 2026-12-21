@@ -2,7 +2,7 @@ import { betesAReviser } from './journalErreurs';
 import { EngineWorkerClient } from '../engine/WorkerClient';
 import { verbesCandidats, type VerbSource, type VerbCandidate } from './verbTargetsService';
 import { motsCheresCandidats, type ExpensiveSource } from './expensiveTargetsService';
-import { PROGRAMMES, fichesApprises, lettresPosees, resteAuChevalet } from '../data/programmesClub';
+import { PROGRAMMES, fichesApprises, lettresPosees, resteAuChevalet, type FicheClub } from '../data/programmesClub';
 import type { CleRevue } from './trainingProgressService';
 
 /** Reviser un lot : ses mots encore a retrouver, une grille chacun. */
@@ -19,9 +19,10 @@ export interface RevueInput {
  * `cheres` : des mots a lettres cheres (J, K, Q, W, X, Y, Z) issus du programme du club.
  * `libre` : des scrabbles de 7 lettres, dont ceux des lots appris dans /scrabbles.
  * `longs` : des scrabbles de 8 lettres et plus, appuyes sur la grille, tires des memes lots.
+ * `courts` : des mots de 4 et 5 lettres du programme du club ; le mot est le top de la grille.
  * `cap` : uniquement les verbes rates par le joueur dans ses lots du CAP 125, encore a retrouver.
  */
-export type TrainingMode = 'verbes' | 'cheres' | 'libre' | 'longs' | 'cap';
+export type TrainingMode = 'verbes' | 'cheres' | 'libre' | 'longs' | 'courts' | 'cap';
 
 /** Le training CAP 125 a donner au moteur : verbes encore a retrouver, les plus resistants d'abord. */
 export interface CapTrainingInput {
@@ -108,6 +109,8 @@ const ciblesDuLot = async (revue: RevueInput, worker: EngineWorkerClient): Promi
     const programme = PROGRAMMES[revue.cle];
     return revue.mots.map(mot => {
         const f = programme.fiche(mot);
+        // 4 et 5 lettres : n'importe quelle anagramme du tirage, le mot a retenir reste la fiche
+        if (revue.cle === 'courts') return { ...cibleCourte(f, mot), revue: marque(mot) };
         return { word: mot, draw: resteAuChevalet(mot, lettresPosees(f)), base: f?.base, revue: marque(mot) };
     });
 };
@@ -215,7 +218,7 @@ const choisirMots = async (size: number, worker: EngineWorkerClient): Promise<Ta
  * Les fiches d'un programme du club qui ont ete des Betes noires du joueur : carnet
  * actuel d'abord, puis les resolues, dans la limite de `combien`.
  */
-const betesDuProgramme = async (cle: 'sept' | 'longs', combien: number) => {
+const betesDuProgramme = async (cle: 'sept' | 'longs' | 'courts', combien: number) => {
     const p = PROGRAMMES[cle];
     let slug = '';
     try { slug = p.service.slugify(localStorage.getItem('faizers_verb_user') || ''); } catch { /* sans compte */ }
@@ -235,6 +238,19 @@ const choisirLongs = async (size: number): Promise<TargetWord[]> => {
     return [...betes, ...fichesApprises('longs', size * 2).filter(f => !prises.has(f.word))].map((f) => (
         { word: f.word, draw: resteAuChevalet(f.word, lettresPosees(f)), base: f.base }
     ));
+};
+
+function cibleCourte(f: FicheClub | undefined, mot: string): TargetWord {
+    const mots = f?.mots ?? [mot];
+    const word = mots[Math.floor(Math.random() * mots.length)];
+    return { word, draw: [...word].sort().join('') };
+}
+
+/** Mots de 4 et 5 lettres : ses Betes d'abord, puis ses lots appris, avec des cibles en reserve. */
+const choisirCourts = async (size: number): Promise<TargetWord[]> => {
+    const betes = await betesDuProgramme('courts', Math.ceil(size * 0.6));
+    const prises = new Set(betes.map(f => f.word));
+    return [...betes, ...fichesApprises('courts', size * 3).filter(f => !prises.has(f.word))].map(f => cibleCourte(f, f.word));
 };
 
 /**
@@ -277,6 +293,7 @@ export const generateBatch = async (
         : mode === 'libre'
         ? await choisirMots(size, worker)
         : mode === 'longs' ? await choisirLongs(size)
+        : mode === 'courts' ? await choisirCourts(size)
         : mode === 'cheres'
             ? (await cheresPromise!).map((c) => ({
                 word: c.word,

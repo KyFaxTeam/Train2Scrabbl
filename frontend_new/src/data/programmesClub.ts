@@ -7,9 +7,10 @@ import {
   MASTER_TIER_BATCHES, MASTER_TIER_WORDS, getAnagramRack, getExpensiveBatchWords,
 } from './expensiveWordsDb';
 import { LONGS_BRUT, SEPT_BRUT } from './grandsScrabblesDb';
-import { firebaseExpensiveService, firebaseLongsService, firebaseSeptService } from '../services/firebaseExpensiveService';
+import { COURTS_BRUT, FICHES_COURTES_A_APPRENDRE, LOTS_COURTS_MAITRE } from './motsCourtsDb';
+import { firebaseCourtsService, firebaseExpensiveService, firebaseLongsService, firebaseSeptService } from '../services/firebaseExpensiveService';
 
-export type CleProgramme = 'cheres' | 'sept' | 'longs';
+export type CleProgramme = 'cheres' | 'sept' | 'longs' | 'courts';
 
 /** Une fiche du lot. `word` l'identifie (Betes Noires, reprise de partie). */
 export interface FicheClub {
@@ -24,6 +25,8 @@ export interface FicheClub {
   mots?: string[];
   /** Rallonge : mot deja pose sur la grille. */
   base?: string;
+  /** 4 et 5 lettres : pour chaque mot du tirage, les lettres qui le rallongent devant et derriere. */
+  rallonges?: Record<string, { avant: string; arriere: string }>;
 }
 
 export interface ProgrammeClub {
@@ -41,6 +44,8 @@ export interface ProgrammeClub {
   /** Vrai : toutes les anagrammes sont exigees. Faux : un scrabble suffit, comme en partie. */
   toutesExigees: boolean;
   secondes: number;
+  /** Secondes en plus par anagramme a retrouver au-dela de la premiere. */
+  secondesParMot?: number;
   plateau: string;
   longueurs: number[];
   textes: {
@@ -83,6 +88,29 @@ const lire = (brut: string): FicheClub[] => brut.split('\n').map((ligne) => {
 const SEPT = lire(SEPT_BRUT);
 const LONGS = lire(LONGS_BRUT);
 const enLots = (fiches: FicheClub[]) => (i: number) => fiches.slice(i * 30, i * 30 + 30);
+/** 4 et 5 lettres : `MOT|avant|arriere`, toutes les anagrammes du tirage sur la ligne. */
+const COURTS: FicheClub[] = COURTS_BRUT.split('\n').map((ligne) => {
+  const mots = ligne.split(' ').map((m) => m.split('|'));
+  const word = mots[0][0];
+  return {
+    word, mots: mots.map(([m]) => m), length: word.length,
+    points: [...word].reduce((s, c) => s + VALEURS[c], 0),
+    frontHooks: '', backHooks: '', invariable: false, letters: '',
+    rallonges: Object.fromEntries(mots.map(([m, avant, arriere]) => [m, { avant, arriere }])),
+  };
+});
+const LOTS_COURTS = Math.ceil(COURTS.length / 30);
+/** Le dernier lot, incomplet, reprend le debut du palier 2 : un lot fait toujours 30 tirages. */
+const lotCourt = (i: number) => {
+  const lot = COURTS.slice(i * 30, i * 30 + 30);
+  return i < LOTS_COURTS && lot.length < 30
+    ? [...lot, ...COURTS.slice(LOTS_COURTS_MAITRE * 30, LOTS_COURTS_MAITRE * 30 + 30 - lot.length)]
+    : lot;
+};
+const ficheCourte = parIndex(COURTS);
+/** Premier lot (1 = le premier) fait uniquement de mots courants. */
+export const LOT_DES_COURANTS = Math.ceil(FICHES_COURTES_A_APPRENDRE / 30) + 1;
+
 const ficheSept = parIndex(SEPT);
 const ficheLongs = parIndex(LONGS);
 
@@ -180,6 +208,38 @@ export const PROGRAMMES: Record<CleProgramme, ProgrammeClub> = {
       modal: 'Scrabbles',
     },
   },
+  courts: {
+    cle: 'courts',
+    service: firebaseCourtsService,
+    fiches: COURTS,
+    fiche: ficheCourte,
+    lotsMaitre: LOTS_COURTS_MAITRE,
+    lotsElite: LOTS_COURTS - LOTS_COURTS_MAITRE,
+    fichesMaitre: LOTS_COURTS_MAITRE * 30,
+    fichesElite: COURTS.length - LOTS_COURTS_MAITRE * 30,
+    lot: lotCourt,
+    solutions: (word) => ficheCourte(word)?.mots ?? [],
+    toutesExigees: true,
+    secondes: 18,
+    secondesParMot: 8,
+    plateau: '/courts?vue=plateau',
+    longueurs: [4, 5],
+    textes: {
+      marque: '4-5 L',
+      sousTitre: 'Les mots courts qui font les bons coups, du plus utile au moins utile',
+      nom: '4 et 5 lettres',
+      titreLot: 'Programme de 30 tirages de 4 et 5 lettres',
+      titreElite: 'Lot bonus : 30 tirages moins utiles',
+      descriptionLot: 'Apprenez les mots du lot, puis passez la Certification : toutes les anagrammes de chaque tirage. 30/30 pour valider le lot.',
+      elite: 'mots moins utiles, puis mots courants',
+      palier1: 'les plus utiles',
+      unite: 'tirage',
+      jauge: 'Tirages de 4 et 5 lettres du palier 1 conquis par le Club Faizers.',
+      saisie: 'Ton mot…',
+      recherche: 'Rechercher un mot ou un tirage (ex. LEHM, EHLM)…',
+      modal: '4 et 5 lettres',
+    },
+  },
 };
 
 /** Les lettres de `mot` moins celles de `pose` : ce qu'il faut avoir au chevalet. */
@@ -203,7 +263,7 @@ export function lettresPosees(fiche: FicheClub | undefined): string {
  * Les fiches a rejouer sur plateau : lots valides et lot en cours du joueur, lus dans la
  * copie que la page du programme garde sur l'appareil. Sans compte, le lot 1.
  */
-export function fichesApprises(cle: 'sept' | 'longs', combien: number): FicheClub[] {
+export function fichesApprises(cle: 'sept' | 'longs' | 'courts', combien: number): FicheClub[] {
   const p = PROGRAMMES[cle];
   const lots = new Set<number>();
   try {

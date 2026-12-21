@@ -8,11 +8,11 @@ import {
     type JourStats, type MemoireCategorie, type StatsJoueur,
 } from '../../services/statsJoueur';
 
-/** L'activite du joueur dans les quatre categories du club, pour l'onglet Stats. */
+/** L'activite du joueur dans les categories du club, pour l'onglet Stats. */
 
-const PAGE: Record<CleRevue, string> = { cheres: '/cheres', verbes: '/verbs', sept: '/scrabbles', longs: '/scrabbles/8' };
-const COURT: Record<CleRevue, string> = { cheres: 'Chères', verbes: 'Verbes', sept: '7 L', longs: '8 L+' };
-const TEXTE: Record<CleRevue, string> = { cheres: 'text-purple-700', verbes: 'text-emerald-700', sept: 'text-blue-700', longs: 'text-teal-700' };
+const PAGE: Record<CleRevue, string> = { cheres: '/cheres', verbes: '/verbs', sept: '/scrabbles', longs: '/scrabbles/8', courts: '/courts' };
+const COURT: Record<CleRevue, string> = { cheres: 'Chères', verbes: 'Verbes', sept: '7 L', longs: '8 L+', courts: '4-5 L' };
+const TEXTE: Record<CleRevue, string> = { cheres: 'text-purple-700', verbes: 'text-emerald-700', sept: 'text-blue-700', longs: 'text-teal-700', courts: 'text-rose-700' };
 
 const NIVEAUX = ['bg-slate-100', 'bg-emerald-200', 'bg-emerald-400', 'bg-emerald-600', 'bg-emerald-800'];
 const niveau = (v: number) => (v === 0 ? 0 : v <= 10 ? 1 : v <= 30 ? 2 : v <= 90 ? 3 : 4);

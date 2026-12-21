@@ -7,7 +7,7 @@ import { PROGRAMMES } from '../data/programmesClub';
 import { firebaseVerbsService, type ClubActivityEvent, type PlayerVerbProfile } from './firebaseVerbsService';
 
 /**
- * Ce que l'onglet Stats montre d'un joueur : son activite dans les quatre
+ * Ce que l'onglet Stats montre d'un joueur : son activite dans les
  * categories, jour par jour, lue en base sous son pseudo.
  *
  * - `activite/{slug}/{jour}/{categorie}` : les tirages du jour (tests, Betes Noires).
@@ -15,7 +15,7 @@ import { firebaseVerbsService, type ClubActivityEvent, type PlayerVerbProfile } 
  * - `*_activity` : les lots valides. `training_log/{slug}` : les grilles sur plateau.
  */
 
-export const CATEGORIES: CleRevue[] = ['cheres', 'verbes', 'sept', 'longs'];
+export const CATEGORIES: CleRevue[] = ['cheres', 'courts', 'verbes', 'sept', 'longs'];
 /** Premier jour ou chaque tirage est compte. */
 export const DEBUT_DU_COMPTE = '2026-12-16';
 

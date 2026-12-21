@@ -43,6 +43,7 @@ function modeInitial(search: string): TrainingMode {
     if (param === 'verbes') return 'verbes';
     if (param === 'libre') return 'libre';
     if (param === 'longs') return 'longs';
+    if (param === 'courts') return 'courts';
     // Lien du CAP 125 : /training?mode=cap (uniquement si le défi est en cours)
     if (!isChallengeOver && param === 'cap') return 'cap';
     try {
@@ -51,7 +52,7 @@ function modeInitial(search: string): TrainingMode {
             localStorage.setItem(MODE_KEY, 'verbes');
             return 'verbes';
         }
-        if (saved === 'libre' || saved === 'longs' || saved === 'cheres' || saved === 'verbes' || (saved === 'cap' && !isChallengeOver)) return saved;
+        if (saved === 'libre' || saved === 'longs' || saved === 'courts' || saved === 'cheres' || saved === 'verbes' || (saved === 'cap' && !isChallengeOver)) return saved;
         // Premiere visite sans compte : les verbes demandent un pseudo, les
         // lettres cheres se jouent tout de suite. C'est la porte d'entree du club.
         return pseudoCourant() ? 'verbes' : 'cheres';
@@ -61,7 +62,7 @@ function modeInitial(search: string): TrainingMode {
 }
 
 /** Libelles des onglets sur telephone. */
-const COURT: Partial<Record<TrainingMode, string>> = { cheres: 'Chères', libre: '7 L', longs: '8 L+' };
+const COURT: Partial<Record<TrainingMode, string>> = { cheres: 'Chères', libre: '7 L', longs: '8 L+', courts: '4-5 L' };
 
 const DIFFICULTY_LABEL: Record<Puzzle['metadata']['difficulty'], string> = {
     facile: 'Facile',
@@ -662,6 +663,9 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
      *  `updateAfterTest` decoupe la cle sur les tirets et prend `slice(2)` comme
      *  mot. Avec une cle en deux morceaux, le mot enregistre etait la chaine
      *  vide - et les revisions qui revenaient plus tard ne portaient sur rien. */
+    /** Mots courts : on cherche le meilleur coup de la grille, pas un scrabble. */
+    const topCherche = mode === 'cheres' || mode === 'courts';
+
     const buildWordId = (puzzle: Puzzle) => `${[...puzzle.rack].sort().join('')}--${puzzle.solution.word}`;
 
     /** Inscrit l'exercice dans le suivi du club (mode verbes ou lettres cheres, joueur connecte). */
@@ -854,7 +858,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                 placedTiles.map(t => ({ row: t.row, col: t.col, char: t.char })),
                 puzzle.rack,
                 puzzle.origine?.source === 'cap' || puzzle.revue?.cle === 'verbes' ? puzzle.origine?.verbe : undefined,
-                mode === 'cheres'
+                topCherche
             );
         } catch (e) {
             resolvingPuzzle.current = false;
@@ -879,13 +883,13 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         const played = (verdict.word ?? '').toUpperCase();
         const scrabble = verdict.tilesUsed === puzzle.rack.length;
 
-        if (mode === 'cheres') {
+        if (topCherche) {
             const isTop = (verdict.score ?? 0) >= puzzle.solution.score;
             const isTarget = played === expected;
             if (!isTarget && !isTop) {
                 resolvingPuzzle.current = false;
                 setFeedback('refused');
-                setRefusal(`${played} est jouable (${verdict.score} pts), mais ce n’est pas le top (${puzzle.solution.score} pts). Trouve le meilleur coup avec ta lettre chère !`);
+                setRefusal(`${played} est jouable (${verdict.score} pts), mais ce n’est pas le top (${puzzle.solution.score} pts). ${mode === 'courts' ? `Cherche un mot de ${expected.length} lettres.` : 'Trouve le meilleur coup avec ta lettre chère !'}`);
                 return;
             }
         } else if (!scrabble) {
@@ -911,7 +915,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         const targetFound = played === expected || review.matchesVerb
             || (puzzle.revue?.cle === 'sept' || puzzle.revue?.cle === 'longs') && PROGRAMMES[puzzle.revue.cle].solutions(puzzle.revue.mot).includes(played);
         // Revision d'un lot : un autre scrabble est jouable, mais ce n'est pas le mot du lot
-        if (!targetFound && puzzle.revue && puzzle.revue.cle !== 'cheres') {
+        if (!targetFound && puzzle.revue && puzzle.revue.cle !== 'cheres' && puzzle.revue.cle !== 'courts') {
             resolvingPuzzle.current = false;
             setFeedback('alternative');
             setRefusal(`${played} est bien jouable (${verdict.score} pts), mais ce n’est pas le mot du lot ${puzzle.revue.lot} à retrouver. Cherche encore.`);
@@ -926,6 +930,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         }
 
         const title = mode === 'cheres' ? 'Mot à lettre chère trouvé !'
+            : mode === 'courts' ? 'Top de la grille !'
             : puzzle.rack.length !== 7 ? 'Conjugaison trouvée !'
             : targetFound ? 'Scrabble !' : 'Autre scrabble accepté';
         try {
@@ -1124,8 +1129,8 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     const boutonsMode = modeFixe ? null : (
         <div role="tablist" aria-label="Mode d'entraînement" className="flex bg-slate-100 rounded-full p-0.5 text-xs font-bold shrink-0">
             {(cap.member && !isChallengeOver
-                ? [['cap', 'CAP 125'], ['verbes', 'Verbes'], ['cheres', 'Lettres chères'], ['libre', '7 lettres'], ['longs', '8 et +']] as const
-                : [['verbes', 'Verbes'], ['cheres', 'Lettres chères'], ['libre', '7 lettres'], ['longs', '8 et +']] as const
+                ? [['cap', 'CAP 125'], ['verbes', 'Verbes'], ['cheres', 'Lettres chères'], ['courts', '4 et 5 lettres'], ['libre', '7 lettres'], ['longs', '8 et +']] as const
+                : [['verbes', 'Verbes'], ['cheres', 'Lettres chères'], ['courts', '4 et 5 lettres'], ['libre', '7 lettres'], ['longs', '8 et +']] as const
             ).map(([m, label]) => (
                 <button
                     key={m}
@@ -1514,6 +1519,11 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                     Mot de <strong>{currentPuzzle.solution.word.length} lettres</strong> à trouver avec l’appui de la grille.
                 </p>
             )}
+            {mode === 'courts' && !revealSolution && (
+                <p data-testid="training-courts-objective" className="shrink-0 bg-emerald-700 px-3 py-1.5 text-center text-xs text-white">
+                    Top à trouver : <strong>{currentPuzzle.solution.score} pts</strong>, avec un mot de <strong>{currentPuzzle.solution.word.length} lettres</strong> du chevalet.
+                </p>
+            )}
             {mode === 'cheres' && (() => {
                 const cheres = [...new Set(currentPuzzle.rack.filter(c => LETTRES_CHERES.has(c)))];
                 const tops = bilan.filter(l => l.statut === 'top');
@@ -1552,7 +1562,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                             <>Ton coup · <strong className="text-slate-800">{monCoup.word}</strong> · {monCoup.score} pts</>
                         ) : (
                             <>
-                                {correction ? (mode === 'cheres' ? 'Top de la grille' : 'Meilleur scrabble de la grille') : 'Solution de l’exercice'}
+                                {correction ? (topCherche ? 'Top de la grille' : 'Meilleur scrabble de la grille') : 'Solution de l’exercice'}
                                 {' '}· <strong className="text-slate-800">{(correction ?? currentPuzzle.solution).word}</strong>
                                 {' '}· {(correction ?? currentPuzzle.solution).score} pts
                                 {origine && !correction && !origine.source.startsWith('cheres-') && <> · de <strong className="text-slate-800">{origine.verbe}</strong></>}
@@ -1723,7 +1733,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                                     <div>
                                         <p className="text-slate-500">Ton coup</p>
                                         <p className="flex items-center gap-1 text-xs font-semibold text-emerald-600">
-                                            <Check className="w-3.5 h-3.5" strokeWidth={3} /> {mode === 'cheres' ? 'Top de la grille' : 'Meilleur scrabble de la grille'}
+                                            <Check className="w-3.5 h-3.5" strokeWidth={3} /> {topCherche ? 'Top de la grille' : 'Meilleur scrabble de la grille'}
                                         </p>
                                     </div>
                                     <span className="text-2xl font-bold text-slate-900">
@@ -1740,7 +1750,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                                     )}
                                     {lastResult.bestScore !== null && (
                                         <div className="flex items-center justify-between">
-                                            <span className="text-slate-500">{mode === 'cheres' ? 'Top de la grille' : lastResult.top ? 'Meilleur scrabble de la grille' : 'Score de la solution'}</span>
+                                            <span className="text-slate-500">{topCherche ? 'Top de la grille' : lastResult.top ? 'Meilleur scrabble de la grille' : 'Score de la solution'}</span>
                                             <span className="font-bold text-slate-900">{lastResult.bestScore} pts</span>
                                         </div>
                                     )}
@@ -1795,7 +1805,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                     }
                     onContinue={handleContinueAfterFeedback}
                     secondaryAction={lastResult.top && lastResult.playedScore !== null && lastResult.top.score > lastResult.playedScore
-                        ? { label: mode === 'cheres' ? `Voir le top (${lastResult.top.score} pts)` : `Voir le meilleur scrabble (${lastResult.top.score} pts)`, onClick: voirLeMeilleur }
+                        ? { label: topCherche ? `Voir le top (${lastResult.top.score} pts)` : `Voir le meilleur scrabble (${lastResult.top.score} pts)`, onClick: voirLeMeilleur }
                         : undefined}
                 />
             )}

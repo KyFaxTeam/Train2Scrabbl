@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bookmark, BookmarkCheck, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react';
-import { resteAuChevalet, type FicheClub, type ProgrammeClub } from '../../data/programmesClub';
+import { LOT_DES_COURANTS, resteAuChevalet, type FicheClub, type ProgrammeClub } from '../../data/programmesClub';
 import { useExtensions } from '../../services/extensionsTirages';
 
 /** Un mot (la partie deja posee en couleur) et le lien vers sa definition. */
@@ -117,6 +117,30 @@ export const LettresPosees: React.FC<{ lettres: string }> = ({ lettres }) => (
     </div>
     <p className="mt-4 text-xs font-bold text-slate-500">Ton chevalet</p>
   </div>
+);
+
+/** 4 et 5 lettres : pourquoi les lots sont dans cet ordre, et d'ou viennent les mots courants. */
+export const ClassementCourts: React.FC<{ programme: ProgrammeClub }> = ({ programme }) => (
+  <details className="group rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600" data-testid="classement-courts">
+    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-bold text-slate-800">
+      Comment les lots sont classés
+      <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
+    </summary>
+    <ul className="mt-3 max-w-prose list-disc space-y-2 pl-5 leading-relaxed">
+      <li>Les mots qui rapportent le plus en partie passent d’abord, d’après des centaines de parties simulées au meilleur coup.</li>
+      <li>
+        <strong>Les lettres comptent :</strong> les mots avec <strong>V, H ou F</strong> servent le plus, puis ceux avec <strong>M ou D</strong>.
+        Les mots sans ces lettres viennent ensuite, ils restent au programme.
+      </li>
+      <li>À lettres égales, 4 lettres servent plus souvent que 5.</li>
+      <li>Palier 1 : {programme.lotsMaitre} lots, les plus utiles. Palier 2 : {programme.lotsElite} lots, dont les mots de tous les jours (PAIN, FORET) à partir du lot {LOT_DES_COURANTS}.</li>
+      <li>Pas de verbes, de formes conjuguées, de pluriels simples ni de lettres chères : ils ont leur programme, ou se déduisent.</li>
+    </ul>
+    <p className="mt-3 text-xs text-slate-500">
+      Mots courants repérés avec{' '}
+      <a href="http://www.lexique.org" target="_blank" rel="noreferrer" className="underline">Lexique 3.83</a> (New et Pallier, CC BY-SA 4.0).
+    </p>
+  </details>
 );
 
 export const GuideScrabbles: React.FC<{ programme: ProgrammeClub }> = ({ programme }) => {
