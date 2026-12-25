@@ -121,7 +121,8 @@ test('lettres cheres et scrabbles : meme page de lot', async ({ page }) => {
     }
 });
 
-test('toucher une case puis ses lettres : elles se suivent, et sautent les jetons du plateau', async ({ page }) => {
+for (const clavier of [true, false]) {
+test(clavier ? 'saisir le mot au clavier et valider avec Entrée' : 'toucher une case puis ses lettres : elles se suivent, et sautent les jetons du plateau', async ({ page }) => {
     test.setTimeout(90_000);
     await entrer(page);
     await page.getByTestId('lot-plateau').click();
@@ -143,17 +144,23 @@ test('toucher une case puis ses lettres : elles se suivent, et sautent les jeton
     await expect(premiere).toHaveAttribute('data-curseur', s.direction);
     for (const { lettre, cle } of s.cases) {
         await expect(page.locator(`[data-cell="${cle}"]`)).toHaveAttribute('data-curseur', s.direction);
-        await page.getByRole('button', { name: `Jeton ${lettre}`, exact: true }).first().click();
+        if (clavier) await page.keyboard.press(lettre.toLowerCase());
+        else await page.getByRole('button', { name: `Jeton ${lettre}`, exact: true }).first().click();
         await expect(page.locator(`[data-cell="${cle}"]`)).toContainText(lettre);
     }
-    // Toucher un jeton pose le reprend, et la case attend sa remplacante
-    const milieu = s.cases[3];
-    await page.locator(`[data-cell="${milieu.cle}"]`).click();
-    await expect(page.locator(`[data-cell="${milieu.cle}"]`)).toHaveAttribute('data-curseur', s.direction);
-    await page.getByRole('button', { name: `Jeton ${milieu.lettre}`, exact: true }).first().click();
-    await page.getByRole('button', { name: 'Valider le coup' }).click();
+    if (clavier) {
+        await page.keyboard.press('Enter');
+    } else {
+        // Toucher un jeton pose le reprend, et la case attend sa remplacante
+        const milieu = s.cases[Math.floor(s.cases.length / 2)];
+        await page.locator(`[data-cell="${milieu.cle}"]`).click();
+        await expect(page.locator(`[data-cell="${milieu.cle}"]`)).toHaveAttribute('data-curseur', s.direction);
+        await page.getByRole('button', { name: `Jeton ${milieu.lettre}`, exact: true }).first().click();
+        await page.getByRole('button', { name: 'Valider le coup' }).click();
+    }
     await expect(page.getByTestId('training-revue-trouves')).toHaveText('1', { timeout: 15_000 });
 });
+}
 
 test('le Training s’ouvre sur le lot a reviser, sauf si le joueur prefere melanger', async ({ page }) => {
     test.setTimeout(120_000);

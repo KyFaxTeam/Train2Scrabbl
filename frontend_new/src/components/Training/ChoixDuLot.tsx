@@ -133,7 +133,7 @@ export const ChoixDuLot: React.FC<{
                         <h2 id="choix-lot-titre" className="flex items-center gap-2 text-base font-black text-slate-800">
                             <Layers className="h-5 w-5 text-emerald-600" /> Réviser un lot · {NOM_CATEGORIE[cle]}
                         </h2>
-                        <p className="mt-0.5 text-xs text-slate-500">Obligatoires : tes Bêtes, les mots où tu as tapé faux et ceux où tu as trop hésité. Une fois retrouvés, le lot est validé et le reste est facultatif.</p>
+                        <p className="mt-0.5 text-xs text-slate-500">Chaque mot raté reste obligatoire jusqu’à ce que tu le retrouves sur le plateau, même si tu as ensuite réussi le lot. Tes Bêtes, les saisies fausses et les longues hésitations comptent aussi.</p>
                         <button onClick={onVoirMots} data-testid="choix-lot-mes-mots" className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:underline">
                             <BookOpenCheck className="h-3.5 w-3.5" /> Mes mots révisés
                         </button>

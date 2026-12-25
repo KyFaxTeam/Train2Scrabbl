@@ -1108,23 +1108,23 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     }, [curseur]);
 
     // Entree : valider le coup, ou passer a l'exercice suivant apres la correction
+    const actionPlateau = useRef<HTMLButtonElement>(null);
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            if (e.key !== 'Enter' || e.repeat || showXPFeedback) return;
+            if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+            if (showXPFeedback || voirLots || voirMots) return;
             const cible = e.target as HTMLElement | null;
-            if (cible && (cible.tagName === 'INPUT' || cible.tagName === 'TEXTAREA' || cible.tagName === 'BUTTON')) return;
-            if (revealSolution) {
-                e.preventDefault();
-                setLastResult(null);
-                nextPuzzle();
-            } else if (placedTiles.length > 0 && feedback !== 'checking') {
-                e.preventDefault();
-                checkAnswer();
-            }
+            if (cible?.closest('input, textarea, select, a, [contenteditable], [role="dialog"]')) return;
+            const bouton = actionPlateau.current;
+            if (!bouton || bouton.disabled) return;
+            // Après un clic sur le chevalet, le dernier jeton peut encore avoir le focus.
+            if (cible?.closest('button') && cible !== bouton && !cible.closest('[data-chevalet]')) return;
+            e.preventDefault();
+            if (!e.repeat) bouton.click();
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    });
+    }, [showXPFeedback, voirLots, voirMots]);
 
     const boutonsMode = modeFixe ? null : (
         <div role="tablist" aria-label="Mode d'entraînement" className="flex bg-slate-100 rounded-full p-0.5 text-xs font-bold shrink-0">
@@ -1165,7 +1165,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-3" role="status" data-testid="training-lot-valide">
             <div className="w-full max-w-sm rounded-2xl bg-white p-4 shadow-2xl ring-1 ring-emerald-200">
                 <p className="flex items-center gap-2 text-sm font-black text-emerald-700"><Trophy className="h-4 w-4" />Lot {lotValide} validé</p>
-                <p className="mt-1 text-xs text-slate-600">Tes obligatoires sont retrouvés : Bêtes, mots tapés faux, longues hésitations. Le reste du lot est facultatif, tu peux déjà passer au suivant.</p>
+                <p className="mt-1 text-xs text-slate-600">Tu as retrouvé tous les mots obligatoires sur le plateau. Le reste du lot est facultatif, tu peux déjà passer au suivant.</p>
                 <div className="mt-3 flex gap-2">
                     <button onClick={() => { setLotValide(null); setVoirLots(true); }} className="flex-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700">Lot suivant</button>
                     <button onClick={() => setLotValide(null)} className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">Continuer ce lot</button>
@@ -1663,7 +1663,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                         </button>
                     )}
 
-                    <div className="flex-1 min-w-0">
+                    <div className="flex-1 min-w-0" data-chevalet>
                         <Rack3D
                             tiles={rackTiles}
                             selected={selectedRackTile}
@@ -1677,6 +1677,8 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                     </div>
 
                     <button
+                        ref={actionPlateau}
+                        aria-keyshortcuts="Enter"
                         onClick={revealSolution ? () => { setLastResult(null); nextPuzzle(); } : checkAnswer}
                         disabled={feedback === 'checking' || (!revealSolution && placedTiles.length === 0)}
                         aria-label={revealSolution ? 'Exercice suivant' : 'Valider le coup'}

@@ -1,5 +1,5 @@
 import { get, push, ref, runTransaction, set } from './databaseTransport';
-import { base, cleMot, type CleRevue } from './trainingProgressService';
+import { base, cleMot, statsDesMots, type CleRevue } from './trainingProgressService';
 
 /**
  * La memoire des erreurs du joueur, qui ne s'efface pas :
@@ -154,7 +154,7 @@ export function troisiemeQuartile(valeurs: number[]): number | null {
 
 /**
  * Les mots obligatoires au training de la categorie, avec la date de leur derniere
- * erreur : Betes noires (au carnet ou deja resolues), mot faux tape, attente avant
+ * erreur : tirage rate, Betes noires (au carnet ou deja resolues), mot faux tape, attente avant
  * la premiere frappe au-dela du 3e quartile de ses attentes habituelles. Un mot
  * obligatoire est fait quand il a ete retrouve sur plateau apres cette date.
  */
@@ -164,18 +164,25 @@ export async function lireObligatoires(slug: string, cle: CleRevue): Promise<Map
     if (!d || !slug) return oblig;
     const noter = (k: string, quand: number) => oblig.set(k, Math.max(oblig.get(k) ?? 0, quand));
     try {
-        const [carnet, journalBetes, passages] = await Promise.all([
+        const [carnet, journalBetes, passages, stats] = await Promise.all([
             get(ref(d, `verb_mastery/${cle === 'verbes' ? '' : `${cle}_`}players/${slug}/blacklistedVerbs`))
-                .then(s => ((Array.isArray(s.val()) ? s.val() : []) as string[]).map(cleMot)),
+                .then(s => ((Array.isArray(s.val()) ? s.val() : []) as string[]).map(cleMot))
+                .catch(() => []),
             lireJournalBetes(slug, cle),
             lirePassages(slug, cle),
+            statsDesMots(cle),
         ]);
+        // Avant le journal, seul le compteur d'échecs subsiste. « last » peut
+        // dater d'une réussite, donc toute réussite sur plateau suffit alors.
+        for (const [mot, joueurs] of Object.entries(stats ?? {})) {
+            if (joueurs?.[slug]?.f > 0) noter(cleMot(mot), 0);
+        }
         for (const k of carnet) noter(k, journalBetes[k]?.entree ?? 0);
         for (const [k, b] of Object.entries(journalBetes)) noter(k, b.entree);
         const q3 = troisiemeQuartile(Object.values(passages).flat().map(p => p.attente).filter((a): a is number => typeof a === 'number'));
         for (const [k, ps] of Object.entries(passages)) {
             for (const p of ps) {
-                if (p.faux?.length || (q3 !== null && (p.attente ?? 0) > q3)) noter(k, p.q);
+                if (p.ok === false || p.faux?.length || (q3 !== null && (p.attente ?? 0) > q3)) noter(k, p.q);
             }
         }
     } catch { /* sans journal, aucun mot n'est impose */ }

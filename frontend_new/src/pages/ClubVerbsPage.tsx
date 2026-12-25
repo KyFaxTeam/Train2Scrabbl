@@ -139,10 +139,10 @@ function playChime(type: 'correct' | 'wrong' | 'victory' | 'unlock' | 'fanfare')
 // ============================================================
 // Paliers : « Maître Club » (lots 1-125) puis « Panthéon ODS »
 // ============================================================
-/** Seuil de Certification d'un lot : 30/30 (100 %). Scores 28 et 29/30 ouvrent le Tie-Break de sauvetage. */
+/** Seuil de certification directe d'un lot. */
 const CERT_PASS_SCORE = 30;
-/** Plancher qui ouvre le Tie-Break de sauvetage : 28/30 minimum (scores 28 et 29). */
-const TIE_BREAK_MIN_SCORE = 28;
+/** Hors défi, jusqu'à trois erreurs peuvent être rattrapées. */
+const TIE_BREAK_MIN_SCORE = 27;
 const VERB_DRAW_SECONDS = 18;
 
 const HAS_ELITE_TIER = ELITE_TIER_BATCHES > 0 && ELITE_TIER_VERBS > 0;

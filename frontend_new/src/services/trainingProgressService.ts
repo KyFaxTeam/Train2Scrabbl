@@ -49,7 +49,7 @@ export interface EtatLot {
     lot: number;
     mots: string[];
     apprentissage: 'valide' | 'en-cours' | 'pas-appris';
-    /** Mots obligatoires du lot (Betes, mot faux tape, longue attente), faits ou non. */
+    /** Mots obligatoires du lot (rates, Betes, mot faux tape, longue attente), faits ou non. */
     obligatoires: string[];
     /** Obligatoires pas encore retrouves depuis leur derniere erreur : le lot reste cadenasse. */
     aFaire: string[];
@@ -231,7 +231,6 @@ export async function noterGrilleDuLot(
  * Le lot sur lequel ouvrir le Training : la revision commencee le plus recemment,
  * sinon le lot valide ou le joueur a le plus de Betes Noires et qu'il n'a pas
  * encore revise. Null : rien a reviser (ou base injoignable), on melange.
- * Sans les statistiques du club (1,1 Mo) : l'ouverture doit rester rapide.
  */
 export async function lotAReviser(slug: string, cle: CleRevue): Promise<{ lot: number; etat: RevueLot | null } | null> {
     const d = base();
