@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Bookmark, BookmarkCheck, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react';
 import { LOT_DES_COURANTS, resteAuChevalet, type FicheClub, type ProgrammeClub } from '../../data/programmesClub';
 import { useExtensions } from '../../services/extensionsTirages';
+import { DefinitionCourte } from './DefinitionCourte';
 
 /** Un mot (la partie deja posee en couleur) et le lien vers sa definition. */
 export const MotScrabble: React.FC<{ mot: string; base?: string; className?: string }> = ({ mot, base, className = '' }) => {
@@ -99,8 +100,10 @@ export const TirageCard: React.FC<{
         </button>
       </span>
     </div>
-    <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
-      {entry.mots?.map((m) => <MotScrabble key={m} mot={m} base={entry.base} />)}
+    <div className={entry.rallonges ? 'space-y-1.5 text-sm' : 'flex flex-wrap gap-x-3 gap-y-1 text-sm'}>
+      {entry.mots?.map((m) => entry.rallonges
+        ? <div key={m}><MotScrabble mot={m} /><DefinitionCourte mot={m} /></div>
+        : <MotScrabble key={m} mot={m} base={entry.base} />)}
     </div>
     {entry.length === 7 && <Extensions tirage={resteAuChevalet(entry.word, '')} />}
   </div>
@@ -139,6 +142,8 @@ export const ClassementCourts: React.FC<{ programme: ProgrammeClub }> = ({ progr
     <p className="mt-3 text-xs text-slate-500">
       Mots courants repérés avec{' '}
       <a href="http://www.lexique.org" target="_blank" rel="noreferrer" className="underline">Lexique 3.83</a> (New et Pallier, CC BY-SA 4.0).
+      Définitions raccourcies du{' '}
+      <a href="https://fr.wiktionary.org" target="_blank" rel="noreferrer" className="underline">Wiktionnaire</a> (CC BY-SA 4.0).
     </p>
   </details>
 );

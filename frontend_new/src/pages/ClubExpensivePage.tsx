@@ -48,6 +48,7 @@ import { noterTirage } from '../services/statsJoueur';
 import { noterCarnet, noterEntreeBetes, noterPassage, noterSortieBetes } from '../services/journalErreurs';
 import { addXP as addXPToDb, updateStreak } from '../services/learningStore';
 import { JaugeClub, useHautDePage } from '../components/Club/JaugeClub';
+import { DefinitionCourte } from '../components/Scrabbles/DefinitionCourte';
 import { CodexFiches } from '../components/Codex/CodexDense';
 import { ActionsDuLot, EnteteCodexLot } from '../components/Club/PageLot';
 import { useLotDuClub } from '../hooks/useLotDuClub';
@@ -66,7 +67,7 @@ const MODE_DU_PROGRAMME = { cheres: 'cheres', sept: 'libre', longs: 'longs', cou
 type ScreenMode = 'selector' | 'quiz' | 'summary';
 
 const CERT_PASS_SCORE = 30;
-const TIE_BREAK_MIN_SCORE = 28;
+const TIE_BREAK_MIN_SCORE = 27;
 const TIE_BREAK_SECONDS = 9;
 
 function playChime(type: 'correct' | 'wrong' | 'victory' | 'unlock' | 'fanfare') {
@@ -628,7 +629,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     handleStartValidation(selectedBatch);
   };
 
-  // Démarrage Tie-Break de sauvetage (28 ou 29/30)
+  // Démarrage du tie-break de sauvetage (27 à 29/30)
   const handleStartTieBreak = () => {
     if (!sessionErrors.length) return;
     const words = [...sessionErrors].sort(() => Math.random() - 0.5);
@@ -831,7 +832,8 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
   const tempsDeLecture = (trouve: boolean) => {
     const aLire = scrabbles ? currentExpectedSolutions.length - (trouve ? 1 : 0)
       : courts && !trouve ? currentExpectedSolutions.length : 0;
-    return Math.max(trouve ? 1100 : 3800, aLire && 1500 + aLire * 1500);
+    // 4 et 5 lettres : la définition est sous chaque mot, il faut le temps de la lire
+    return Math.max(trouve ? 1100 : 3800, aLire && 1500 + aLire * (courts ? 2500 : 1500));
   };
 
   // Révélation d'échec
@@ -1613,6 +1615,8 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                                 </span>
                               </div>
 
+                              {r && <DefinitionCourte mot={sol} className="mt-0.5 text-xs text-slate-700" />}
+
                               {info && (info.frontHooks || info.backHooks || info.invariable) && (
                                 <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600">
                                   {info.frontHooks && (
@@ -2125,6 +2129,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
               betes={blacklistSet}
               onToggleBete={handleToggleBlacklist}
               toutOuvert={lotDeplie}
+              avecSens
             />
           </div>
         )}

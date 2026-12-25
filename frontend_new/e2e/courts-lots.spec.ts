@@ -86,3 +86,42 @@ test('codex : l’ordre des lots explique, source citee ; Stats connait la categ
     await expect(page.getByTestId('stats-place-courts')).toBeVisible();
     expect(erreurs).toEqual([]);
 });
+
+test('definitions : sous chaque mot du lot, et dans la correction, jamais avant', async ({ page }) => {
+    const erreurs = await entrer(page, '/courts');
+    await page.getByTestId('lot-apprendre').click();
+    const lot = await lireLot(page, 0);
+    const mots = lot.flatMap((f) => f.mots);
+    // Quelques mots rares restent sans definition : on n'en invente pas
+    await expect.poll(() => page.getByTestId('definition-courte').count()).toBeGreaterThan(mots.length * 0.9);
+    await expect(page.getByTestId('codex-dense').locator('li', { hasText: 'UNAU' }).getByTestId('definition-courte')).toContainText('Paresseux');
+    await page.getByTestId('codex-lot-retour').click();
+
+    await page.getByRole('button', { name: /Lancer la Certification/ }).click();
+    await expect(page.getByText('Tirage 1 / 30')).toBeVisible();
+    // Pas de definition tant qu'on cherche : elle donnerait la reponse
+    await expect(page.getByTestId('definition-courte')).toHaveCount(0);
+    const rack = tri((await page.getByTestId('verb-tile').allInnerTexts()).join(''));
+    const fiche = lot.find((f) => tri(f.word) === rack)!;
+    for (const mot of fiche.mots) await page.getByTestId('verb-answer-form').locator('input').fill(mot);
+    await expect(page.getByTestId('definition-courte').first()).toBeVisible();
+    expect(erreurs).toEqual([]);
+});
+
+test('definitions : la liste ne contient que des mots du programme, en une ligne', async ({ page }) => {
+    await entrer(page, '/courts');
+    const r = await page.evaluate(async () => {
+        const { PROGRAMMES } = await import(/* @vite-ignore */ '/src/data/programmesClub.ts' as string);
+        const { DEFINITIONS_COURTES } = await import(/* @vite-ignore */ '/src/data/definitionsCourtes.ts' as string);
+        const mots = new Set(PROGRAMMES.courts.fiches.flatMap((f: Fiche) => f.mots));
+        const d = Object.entries(DEFINITIONS_COURTES as Record<string, string>);
+        return {
+            part: d.length / mots.size,
+            hors: d.filter(([m]) => !mots.has(m)).map(([m]) => m),
+            sales: d.filter(([, t]) => /[{}<>[\]]|&\w+;/.test(t) || t.length > 220).map(([m]) => m),
+        };
+    });
+    expect(r.hors).toEqual([]);
+    expect(r.sales).toEqual([]);
+    expect(r.part).toBeGreaterThan(0.9);
+});

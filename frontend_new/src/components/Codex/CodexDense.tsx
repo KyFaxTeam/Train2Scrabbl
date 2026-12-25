@@ -3,6 +3,7 @@ import { Bookmark, BookmarkCheck, Check } from 'lucide-react';
 import { resteAuChevalet, type FicheClub } from '../../data/programmesClub';
 import type { VerbEntry } from '../../data/masterVerbsDb';
 import { Extensions, MotScrabble } from '../Scrabbles/ScrabblesUi';
+import { DefinitionCourte } from '../Scrabbles/DefinitionCourte';
 import { VerbInfo } from '../Verbs/VerbInfo';
 import { getVerbFacts } from '../Verbs/verbFacts';
 
@@ -93,7 +94,9 @@ export const CodexFiches: React.FC<{
   betes: Set<string>;
   onToggleBete: (word: string) => void;
   toutOuvert?: boolean;
-}> = ({ fiches, valides, betes, onToggleBete, toutOuvert }) => {
+  /** Un lot a apprendre : le sens est sous chaque mot, sans rien toucher (4 et 5 lettres). */
+  avecSens?: boolean;
+}> = ({ fiches, valides, betes, onToggleBete, toutOuvert, avecSens }) => {
   const scrabbles = Boolean(fiches[0]?.mots);
   return (
     <ListeDense
@@ -105,7 +108,11 @@ export const CodexFiches: React.FC<{
           <span translate="no" className="notranslate w-[5.25rem] shrink-0 font-mono text-xs text-club-700">
             {f.base ?? resteAuChevalet(f.word, '')}
           </span>
-          <Mot className="min-w-0 flex-1 text-[13px]">
+          {avecSens && f.rallonges ? (
+            <span className="min-w-0 flex-1 space-y-1.5 py-0.5">
+              {f.mots.map((m) => <span key={m} className="block"><Mot className="text-[13px]">{m}</Mot><DefinitionCourte mot={m} /></span>)}
+            </span>
+          ) : <Mot className="min-w-0 flex-1 text-[13px]">
             {f.mots.map((m, i) => {
               const d = f.base ? m.indexOf(f.base) : -1;
               return (
@@ -117,7 +124,7 @@ export const CodexFiches: React.FC<{
                 </React.Fragment>
               );
             })}
-          </Mot>
+          </Mot>}
         </span>
       ) : (
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
@@ -135,7 +142,7 @@ export const CodexFiches: React.FC<{
       detail={(f) => (
         <div className="space-y-2 text-sm">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {(f.mots ?? [f.word]).map((m) => <MotScrabble key={m} mot={m} base={f.base} />)}
+            {!f.rallonges && (f.mots ?? [f.word]).map((m) => <MotScrabble key={m} mot={m} base={f.base} />)}
             {!f.mots && <span className="text-xs text-slate-600">{f.points} points</span>}
           </div>
           {!f.mots && (f.frontHooks || f.backHooks ? (
@@ -147,10 +154,14 @@ export const CodexFiches: React.FC<{
           {f.rallonges && f.mots?.map((m) => {
             const r = f.rallonges![m];
             return (
-              <div key={m} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="text-xs text-slate-600">{m}{r.avant || r.arriere ? ' :' : ' : aucune lettre ne le rallonge.'}</span>
-                {[...r.avant].map((c) => <MotScrabble key={`a${c}`} mot={c + m} base={m} />)}
-                {[...r.arriere].map((c) => <MotScrabble key={`b${c}`} mot={m + c} base={m} />)}
+              <div key={m} className="space-y-0.5">
+                <MotScrabble mot={m} />
+                {!avecSens && <DefinitionCourte mot={m} className="max-w-prose text-[13px] text-slate-700" />}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="text-xs text-slate-500">{r.avant || r.arriere ? 'Rallonges :' : 'Aucune lettre ne le rallonge.'}</span>
+                  {[...r.avant].map((c) => <MotScrabble key={`a${c}`} mot={c + m} base={m} />)}
+                  {[...r.arriere].map((c) => <MotScrabble key={`b${c}`} mot={m + c} base={m} />)}
+                </div>
               </div>
             );
           })}
