@@ -218,6 +218,7 @@ const MotCard: React.FC<React.ComponentProps<typeof WordRowCard>> = ({
           <span className="text-slate-400 italic">sans rallonge 1L</span>
         )}
       </div>
+      <DefinitionCourte mot={entry.word} className="mt-1 text-xs text-slate-600" />
     </div>
   );
 };
@@ -831,9 +832,9 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
   // Scrabbles : le temps de lire les mots du tirage qu'on n'a pas trouvés, avant de passer au suivant
   const tempsDeLecture = (trouve: boolean) => {
     const aLire = scrabbles ? currentExpectedSolutions.length - (trouve ? 1 : 0)
-      : courts && !trouve ? currentExpectedSolutions.length : 0;
-    // 4 et 5 lettres : la définition est sous chaque mot, il faut le temps de la lire
-    return Math.max(trouve ? 1100 : 3800, aLire && 1500 + aLire * (courts ? 2500 : 1500));
+      : !trouve ? currentExpectedSolutions.length : 0;
+    // 4 et 5 lettres, Lettres chères : la définition est sous chaque mot, il faut le temps de la lire
+    return Math.max(trouve ? 1100 : 3800, aLire && 1500 + aLire * (scrabbles ? 1500 : 2500));
   };
 
   // Révélation d'échec
@@ -1615,7 +1616,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
                                 </span>
                               </div>
 
-                              {r && <DefinitionCourte mot={sol} className="mt-0.5 text-xs text-slate-700" />}
+                              <DefinitionCourte mot={sol} className="mt-0.5 text-xs text-slate-700" />
 
                               {info && (info.frontHooks || info.backHooks || info.invariable) && (
                                 <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600">
@@ -2198,7 +2199,7 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
 
             <p className="px-1 text-xs text-slate-600">
               <strong>{filteredCodex.length.toLocaleString('fr-FR')}</strong> {unites(filteredCodex.length)}.{' '}
-              {cle === 'sept' ? 'Touche une ligne pour la 8e lettre et les définitions.' : courts ? 'Lettres du tirage, puis ses mots. Touche une ligne pour les rallonges et les définitions.' : scrabbles ? 'Touche une ligne pour les définitions.' : '←R : une lettre devant. →S : une lettre derrière. Touche un mot pour sa définition.'}
+              {cle === 'sept' ? 'Touche une ligne pour la 8e lettre et les définitions.' : courts ? 'Lettres du tirage, puis ses mots. Touche une ligne pour les rallonges et les définitions.' : scrabbles ? 'Touche une ligne pour les définitions.' : '←R : une lettre devant. →S : une lettre derrière. Touche un mot pour sa définition, tirée du Wiktionnaire (CC BY-SA 4.0).'}
             </p>
 
             {filteredCodex.length === 0 ? (

@@ -94,7 +94,7 @@ export const CodexFiches: React.FC<{
   betes: Set<string>;
   onToggleBete: (word: string) => void;
   toutOuvert?: boolean;
-  /** Un lot a apprendre : le sens est sous chaque mot, sans rien toucher (4 et 5 lettres). */
+  /** Un lot a apprendre : le sens est sous chaque mot, sans rien toucher (4 et 5 lettres, Lettres cheres). */
   avecSens?: boolean;
 }> = ({ fiches, valides, betes, onToggleBete, toutOuvert, avecSens }) => {
   const scrabbles = Boolean(fiches[0]?.mots);
@@ -102,7 +102,7 @@ export const CodexFiches: React.FC<{
     <ListeDense
       items={fiches}
       toutOuvert={toutOuvert}
-      colonnes={scrabbles ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'}
+      colonnes={scrabbles ? 'grid-cols-1 lg:grid-cols-2' : avecSens ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'}
       ligne={(f) => f.mots ? (
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
           <span translate="no" className="notranslate w-[5.25rem] shrink-0 font-mono text-xs text-club-700">
@@ -131,6 +131,7 @@ export const CodexFiches: React.FC<{
           <Mot>{f.word}</Mot>
           {f.frontHooks && <span translate="no" className="notranslate ml-1.5 font-mono text-xs font-bold text-indigo-700">←{f.frontHooks}</span>}
           {f.backHooks && <span translate="no" className="notranslate ml-1.5 font-mono text-xs font-bold text-emerald-700">→{f.backHooks}</span>}
+          {avecSens && <DefinitionCourte mot={f.word} />}
         </span>
       )}
       etat={(f) => (
@@ -145,6 +146,7 @@ export const CodexFiches: React.FC<{
             {!f.rallonges && (f.mots ?? [f.word]).map((m) => <MotScrabble key={m} mot={m} base={f.base} />)}
             {!f.mots && <span className="text-xs text-slate-600">{f.points} points</span>}
           </div>
+          {!f.mots && !avecSens && <DefinitionCourte mot={f.word} className="max-w-prose text-[13px] text-slate-700" />}
           {!f.mots && (f.frontHooks || f.backHooks ? (
             <div className="flex flex-wrap gap-x-3 gap-y-1">
               {[...f.frontHooks].map((c) => <MotScrabble key={`a${c}`} mot={c + f.word} base={f.word} />)}

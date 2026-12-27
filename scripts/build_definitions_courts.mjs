@@ -1,11 +1,12 @@
 /**
- * Genere frontend_new/src/data/definitionsCourtes.ts : une definition courte pour chaque mot
- * du programme « 4 et 5 lettres », tiree du Wiktionnaire (CC BY-SA 4.0).
+ * Genere frontend_new/src/data/definitionsCourtes.ts (programme « 4 et 5 lettres ») ou
+ * definitionsCheres.ts (Lettres cheres) : une definition courte par mot, tiree du Wiktionnaire
+ * (CC BY-SA 4.0). Le programme est le premier mot apres l'etape : courts ou cheres.
  *
- *   node scripts/build_definitions_courts.mjs pages DOSSIER CHEMIN/Lexique383.tsv
+ *   node scripts/build_definitions_courts.mjs pages courts|cheres DOSSIER CHEMIN/Lexique383.tsv
  *       Les pages du Wiktionnaire (ACME -> acme, acmé), gardees dans DOSSIER. Coupe ? Relancer : ca reprend.
  *       Lexique donne l'ecriture accentuee des mots connus : quelques requetes au lieu de milliers.
- *   node scripts/build_definitions_courts.mjs base DOSSIER
+ *   node scripts/build_definitions_courts.mjs base courts|cheres DOSSIER
  *       Le choix du sens et le fichier du site.
  *
  * L'ordre des lots n'est pas touche : ce script ne lit que la liste des mots, on peut le relancer.
@@ -15,9 +16,19 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const RACINE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SORTIE = path.join(RACINE, 'frontend_new/src/data/definitionsCourtes.ts');
-const brut = readFileSync(path.join(RACINE, 'frontend_new/src/data/motsCourtsDb.ts'), 'utf8').match(/COURTS_BRUT = `([^`]+)`/)[1];
-const MOTS = [...new Set(brut.split(/\s+/).map((m) => m.split('|')[0]))];
+const [etape, programme, dossier, lexique] = process.argv.slice(2);
+const lireBase = (f) => readFileSync(path.join(RACINE, 'frontend_new/src/data', f), 'utf8');
+const PROGRAMMES = {
+  courts: { fichier: 'definitionsCourtes.ts', constante: 'DEFINITIONS_COURTES', nom: '4 et 5 lettres', mots: () => lireBase('motsCourtsDb.ts').match(/COURTS_BRUT = `([^`]+)`/)[1].split(/\s+/) },
+  cheres: { fichier: 'definitionsCheres.ts', constante: 'DEFINITIONS_CHERES', nom: 'Lettres cheres', mots: () => JSON.parse(lireBase('expensiveWordsDb.ts').match(/RAW_ENTRIES: readonly string\[\] = (\[[\s\S]*?\]);/)[1].replace(/,\s*\]$/, ']')) },
+};
+const P = PROGRAMMES[programme];
+if (!['pages', 'base'].includes(etape) || !P || !dossier || !existsSync(dossier) || (etape === 'pages' && !lexique)) {
+  console.error('Usage : node scripts/build_definitions_courts.mjs pages courts|cheres DOSSIER LEXIQUE | base courts|cheres DOSSIER');
+  process.exit(1);
+}
+const SORTIE = path.join(RACINE, 'frontend_new/src/data', P.fichier);
+const MOTS = [...new Set(P.mots().map((m) => m.split('|')[0]))];
 
 const sansAccent = (s) => s.replace(/œ/g, 'oe').replace(/æ/g, 'ae').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
 
@@ -103,6 +114,25 @@ const REDIGEES = {
   SERF: 'Paysan attaché à la terre d’un seigneur', ESPAR: '(Marine) Longue pièce de bois : mât, vergue, bôme', TARIN: 'Petit oiseau jaune et vert ; nez, en argot',
   SPIC: 'Lavande aspic', PERCO: 'Percolateur, machine à café', SOURD: 'Qui n’entend pas ou entend mal', MILLE: 'Dix fois cent', MISO: 'Pâte de soja fermenté',
   GRAAL: 'Vase sacré des légendes médiévales', FULL: '(Poker) Un brelan et une paire', SUDRA: 'Membre de la caste des serviteurs, en Inde',
+  // Lettres cheres : absents du Wiktionnaire
+  DEJ: 'déj : Déjeuner', MOX: 'Combustible nucléaire à base d’uranium et de plutonium', QIS: 'forme de « qi » : Énergie vitale', WAP: 'Ancienne norme d’accès à Internet par téléphone',
+  WUS: 'forme de « wu » : Langue chinoise', FIZZ: 'Cocktail à base de citron et d’eau gazeuse', QING: 'Relatif à une dynastie chinoise', WASP: 'Américain blanc, anglo-saxon et protestant',
+  AIEUX: 'aïeux : Ancêtres', AWACS: 'Avion radar de surveillance', DOLBY: 'Procédé de réduction du bruit de fond, au son', FIXIN: 'Vin rouge de Bourgogne', RULLY: 'Vin de Bourgogne', BOUZY: 'Vin rouge de Champagne',
+  GNAWA: 'Relatif à une confrérie musulmane et musicale du Maroc', HADJI: 'Musulman qui a fait le pèlerinage à La Mecque', ICEUX: 'Ceux-ci, ceux dont on parle', JOMON: 'Relatif à une période de la préhistoire du Japon',
+  LONZU: 'Charcuterie corse, filet de porc séché', MEIJI: 'Relatif à une époque de l’histoire du Japon (1868-1912)', PLOUK: 'Rustre, paysan', QUILT: 'Couverture matelassée en patchwork', SELTZ: 'Eau de Seltz : eau gazeuse',
+  SEZIG: 'sézig : (Argot) Lui, soi', TEZIG: 'tézig : (Argot) Toi', TAIJI: 'Tai-chi, gymnastique chinoise', TAXUS: 'If', WIMAX: 'Norme de transmission sans fil à haut débit',
+  BHAKTI: '(Hindouisme) Dévotion envers un dieu', BOUREK: 'Feuilleté farci, en cuisine turque et maghrébine', BYEBYE: 'Au revoir', BYPASS: '(Médecine) Pontage ; dérivation', GEWURZ: 'Gewurztraminer, vin blanc d’Alsace',
+  JIVARO: 'Relatif à un peuple indien d’Amazonie', KALMIA: 'Arbuste ornemental à fleurs roses', KIMBAP: 'Rouleau coréen de riz et d’algue', KODKOD: 'Petit félin d’Amérique du Sud', KOTEBA: 'Théâtre traditionnel du Mali',
+  KUNGFU: 'Art martial chinois', LAYOUT: 'Mise en page, disposition', NASDAQ: 'Indice boursier américain', NIKKEI: 'Indice boursier japonais', OXTAIL: 'Potage à la queue de bœuf', PASHKA: 'Gâteau russe de Pâques au fromage blanc',
+  PIAZZA: 'Place publique piétonne', RAJPUT: 'Membre d’une caste guerrière de l’Inde', RHOVYL: 'Fibre textile synthétique', SMILAX: 'Salsepareille', TEXMEX: 'Cuisine mêlant Texas et Mexique',
+  VAICYA: 'Membre de la caste des marchands et paysans, en Inde', VAISYA: 'Membre de la caste des marchands et paysans, en Inde', WEBLOG: 'Blog', ZAZOUE: 'Jeune excentrique des années 1940, amatrice de jazz', HAKARL: 'Requin fermenté, plat islandais',
+  // Lettres cheres : le premier sens n'est pas celui qu'on connait
+  YAK: 'Ruminant à longs poils du Tibet', FAIX: 'Lourde charge, fardeau', POUX: 'forme de « pou » : Insecte parasite des cheveux', AZUR: 'Bleu clair du ciel', EPOUX: 'époux : Mari',
+  JE: 'Pronom de la première personne ; le sujet pensant', AUX: 'À les : contraction de « à » et « les »', AXE: 'axe : Droite autour de laquelle un corps tourne / axé : Centré sur', KA: 'Particule élémentaire, autre nom du kaon',
+  WEB: 'Réseau Internet, la Toile', FAQ: 'Foire aux questions, sur un site', GAZON: 'Herbe courte et serrée', JUIF: 'Relatif au judaïsme', JAIS: 'Pierre d’un noir brillant', FEUX: 'forme de « feu » : Flammes, lumières',
+  JESUS: 'jésus : Représentation de l’enfant Jésus ; gros saucisson', QUASI: 'Presque ; morceau du haut de la cuisse du veau', ROYALE: 'Digne d’un roi', NEVEUX: 'forme de « neveu » : Fils du frère ou de la sœur',
+  GAMAY: 'Cépage rouge du Beaujolais, et son vin', KINA: 'Monnaie de la Papouasie-Nouvelle-Guinée', PRIX: 'Ce que coûte une chose ; récompense', QUAD: 'Moto tout-terrain à quatre roues', TWILL: 'Étoffe souple de soie ou de laine',
+  ONQUES: 'Jamais', REDOX: 'rédox : (Chimie) Relatif à l’oxydoréduction', SKUNKS: 'Fourrure de moufette', DEWAR: 'Récipient isolant pour gaz liquéfiés',
   HURE: 'Tête de sanglier, de porc', HIFI: 'Haute fidélité, en matière de son',
 };
 
@@ -119,14 +149,14 @@ const cible = (s) => { const m = s.wiki.match(RENVOI); return m && (m[1] ?? m[2]
 const USAGES = /\((?:Familier|Populaire|Rare|Vieilli|Désuet|Littéraire|Anglicisme|Néologisme|Latinisme|Par extension|Par analogie|Sens figuré|Figuré|Courant|Très courant|Moins courant|Extrêmement rare|Très rare|Plus rare|Au pluriel|Au singulier|Absolument|Spécialement|En particulier|Substantivement|France|Archaïsme|Vieux|Soutenu|Par ellipse|Par métonymie|Beaucoup moins courant|Plus courant|Peu usité|Indénombrable|Collectivement|Histoire|Didactique|Italianisme|Hispanisme|Germanisme|Hellénisme|Par plaisanterie|Injurieux|Ellipse|Absol)\)\s*/gi;
 
 /** Les sens d'une page, dans l'ordre : nature du mot et texte wiki de chaque definition. */
-function sens(texte) {
+function sens(texte, natures = NATURES) {
   const liste = [];
   let nature = '', flexion = false, chapeau = '';
   for (const ligne of texte.split('\n')) {
     const titre = ligne.match(/^={3,}\s*\{\{S\|([^|}]+)([^}]*)\}\}/);
     if (titre) { nature = titre[1].trim(); flexion = /\|\s*(flexion|num=\d+\|flexion)/.test(titre[2]); chapeau = ''; continue; }
     const def = ligne.match(/^(#{1,2})\s*([^#*:\s].*)$/);
-    if (!def || !NATURES.test(nature)) continue;
+    if (!def || !natures.test(nature)) continue;
     // « # {{botanique}} » seul puis « ## la definition » : la premiere ligne n'est qu'un titre
     if (def[1] === '#') chapeau = '';
     if (!def[2].replace(/\{\{[^{}]*\}\}|[\s.]/g, '') && !RENVOI.test(def[2])) { chapeau = def[2]; continue; }
@@ -157,7 +187,7 @@ async function lireLesWikis(wikis, connus, garder) {
 
 /** Une ligne a l'ecran : on coupe a la fin d'une idee, jamais au milieu d'un mot. */
 function raccourcir(texte, max) {
-  let t = texte.replace(USAGES, '').replace(/\s*→.*$/, '').replace(/\s*(?:—\s*)?Note :.*$/, '').replace(/\s*\([^)]*Unicode[^)]*\)/g, '')
+  let t = texte.replace(USAGES, '').replace(/\s*→.*$/, '').replace(/\s*(?:—\s*)?Note(?: d’usage)? :.*$/, '').replace(/\s*\([^)]*Unicode[^)]*\)/g, '')
     .replace(/^(\([^)]*\))(?:\s*\([^)]*\))+/, '$1')
     .replace(/^((?:\([^)]*\)\s*)*)(?:Un des )?noms? vernaculaires? d(?:e |[’'])[A-Z][^,]{3,40}, (.)/i, (_, e, c) => e + c.toUpperCase())
     .replace(/\s*\((?:sens \d+|Sens \d+|[A-Z][a-z]+ [a-z]+(?: [A-Z]?[a-zé.]+)*)\)/g, '').replace(/\s*[.:;,]+$/, '').trim();
@@ -190,6 +220,11 @@ async function etapeBase(dossier) {
       const propres = s.filter((x) => !mere(x));
       if (propres.length) choix.push({ titre, propre: true, sens: propres.slice(0, 3) });
       else for (const f of s.slice(0, 1)) choix.push({ titre, propre: false, de: mere(f), sens: sens(pages[mere(f)] ?? '').filter((x) => !mere(x)).slice(0, 3) });
+    }
+    // NUISEZ : rien d'autre qu'une forme conjuguee, on dit de quel verbe
+    if (!choix.some((c) => c.sens.length)) for (const titre of parMot.get(m)) {
+      const v = sens(pages[titre], /^(verbe|verb)$/).slice(0, 1);
+      if (v.length) choix.push({ titre, propre: true, sens: v });
     }
     candidats.set(m, choix.filter((c) => c.sens.length));
   }
@@ -225,20 +260,14 @@ async function etapeBase(dossier) {
   }
   const sans = MOTS.filter((m) => !sortie[m]);
   writeFileSync(path.join(dossier, 'definitions.json'), JSON.stringify(sortie, null, 1));
-  writeFileSync(SORTIE, `// Definitions courtes du programme « 4 et 5 lettres » : generees par scripts/build_definitions_courts.mjs.
+  writeFileSync(SORTIE, `// Definitions courtes du programme « ${P.nom} » : generees par scripts/build_definitions_courts.mjs.
 // Source : Wiktionnaire (https://fr.wiktionary.org), CC BY-SA 4.0, textes raccourcis ; quelques-unes redigees pour le club.
 // Fichier charge a part, seulement dans ce programme.
-export const DEFINITIONS_COURTES: Record<string, string> = {
+export const ${P.constante}: Record<string, string> = {
 ${Object.entries(sortie).map(([m, d]) => `  ${m}: ${JSON.stringify(d)},`).join('\n')}
 };
 `);
   console.log(`${Object.keys(sortie).length} definitions sur ${MOTS.length} ; ${sans.length} sans : ${sans.join(' ')}`);
 }
 
-const [etape, dossier, lexique] = process.argv.slice(2);
-const etapes = { pages: etapePages, base: etapeBase };
-if (!etapes[etape] || !dossier || !existsSync(dossier) || (etape === 'pages' && !lexique)) {
-  console.error('Usage : node scripts/build_definitions_courts.mjs pages DOSSIER LEXIQUE | base DOSSIER');
-  process.exit(1);
-}
-await etapes[etape](dossier, lexique);
+await { pages: etapePages, base: etapeBase }[etape](dossier, lexique);
