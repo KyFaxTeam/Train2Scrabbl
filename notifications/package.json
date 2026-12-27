@@ -1,0 +1,11 @@
+{
+  "name": "faizers-notifs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:local": "node test/local.mjs",
+    "dev": "npx wrangler@4 dev --test-scheduled",
+    "deploy": "npx wrangler@4 deploy && npx wrangler@4 d1 migrations apply faizers-notifs --remote"
+  }
+}

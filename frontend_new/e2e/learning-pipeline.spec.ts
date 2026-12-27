@@ -285,92 +285,12 @@ test.describe('Stats Page - Learning Data Display', () => {
         await page.waitForTimeout(1000);
     });
 
-    test('01 - Stats page shows XP and streak from seeded data', async ({ page, isMobile }) => {
+    test('01 - Stats ne montre plus que le club, et mène aux stats de l’Arena', async ({ page, isMobile }) => {
         test.skip(isMobile, 'Desktop only');
-
-        // Wait for loading to finish
-        await expect(page.locator('text=Chargement')).toBeHidden({ timeout: 10000 });
-
-        // Check page title
         await expect(page.locator('h1:has-text("Statistiques")')).toBeVisible();
-
-        // Check XP display - should show 1250
-        const bodyText = await page.locator('body').innerText();
-        const hasXP = bodyText.includes('1250') || bodyText.includes('1,250');
-        console.log(`XP value (1250) displayed: ${hasXP}`);
-        expect(hasXP).toBeTruthy();
-
-        // Check streak display - should show 3
-        const streakSection = page.locator('text=/\\d+.*jour.*streak/i');
-        const streakVisible = await streakSection.isVisible().catch(() => false);
-        console.log(`Streak section visible: ${streakVisible}`);
-
-        await page.screenshot({
-            path: `${SCREENSHOT_DIR}/pipeline-01-stats-xp-streak.png`,
-            fullPage: true,
-        });
-    });
-
-    test('02 - Stats page shows mastery distribution', async ({ page, isMobile }) => {
-        test.skip(isMobile, 'Desktop only');
-
-        await expect(page.locator('text=Chargement')).toBeHidden({ timeout: 10000 });
-
-        // Check for mastery distribution section
-        const distributionSection = page.locator('text=Distribution');
-        const hasDistribution = await distributionSection.isVisible().catch(() => false);
-        console.log(`Distribution section visible: ${hasDistribution}`);
-
-        if (hasDistribution) {
-            // Should have at least one mastery level bar visible
-            // We seeded: 1 mastered, 1 learning, 1 exposed, 1 burned, 1 reviewing
-            const bodyText = await page.locator('body').innerText();
-
-            const hasMastered = bodyText.includes('Maîtrisé');
-            const hasLearning = bodyText.includes('En cours');
-            const hasExposed = bodyText.includes('Vu');
-            const hasExpert = bodyText.includes('Expert');
-            const hasReviewing = bodyText.includes('En révision');
-
-            console.log(`Mastery levels: Maîtrisé=${hasMastered}, En cours=${hasLearning}, Vu=${hasExposed}, Expert=${hasExpert}, En révision=${hasReviewing}`);
-
-            // At least some mastery categories should appear
-            const visibleLevels = [hasMastered, hasLearning, hasExposed, hasExpert, hasReviewing].filter(Boolean).length;
-            expect(visibleLevels).toBeGreaterThan(0);
-        }
-
-        await page.screenshot({
-            path: `${SCREENSHOT_DIR}/pipeline-02-stats-distribution.png`,
-            fullPage: true,
-        });
-    });
-
-    test('03 - Stats page shows progress percentage', async ({ page, isMobile }) => {
-        test.skip(isMobile, 'Desktop only');
-
-        await expect(page.locator('text=Chargement')).toBeHidden({ timeout: 10000 });
-
-        // Progress bar section
-        const progressLabel = page.locator('text=Progression');
-        const hasProgress = await progressLabel.isVisible().catch(() => false);
-        console.log(`Progression section visible: ${hasProgress}`);
-
-        // Check for "X / Y mots maîtrisés" text
-        const bodyText = await page.locator('body').innerText();
-        const progressMatch = bodyText.match(/(\d+)\s*\/\s*(\d+)\s*mots?\s*maîtrisés?/);
-        if (progressMatch) {
-            console.log(`Progress: ${progressMatch[1]} / ${progressMatch[2]} mots maîtrisés`);
-            const mastered = parseInt(progressMatch[1]);
-            const total = parseInt(progressMatch[2]);
-            // We seeded 5 total words, 2 mastered (mastered + burned)
-            expect(mastered).toBeGreaterThan(0);
-            expect(total).toBeGreaterThan(0);
-        }
-
-        await page.screenshot({
-            path: `${SCREENSHOT_DIR}/pipeline-03-stats-progress.png`,
-            fullPage: true,
-        });
+        await expect(page.locator('body')).not.toContainText(/\bXP\b|Achievements|1250/);
+        await page.getByRole('button', { name: /Stats de l’Arena/ }).click();
+        await expect(page.locator('h1:has-text("Mes Statistiques")')).toBeVisible({ timeout: 15000 });
     });
 });
 
@@ -401,16 +321,14 @@ test.describe('ArenaStats Page - Dashboard Components', () => {
         const bodyText = await page.locator('body').innerText();
 
         // Check summary cards
-        const hasStreak = bodyText.includes('streak');
-        const hasXP = bodyText.includes('XP');
+        const hasStreak = bodyText.includes('d’affilée');
         const hasPrecision = bodyText.includes('précision');
         const hasRevisions = bodyText.includes('révisions');
 
-        console.log(`Summary cards: streak=${hasStreak}, XP=${hasXP}, précision=${hasPrecision}, révisions=${hasRevisions}`);
+        console.log(`Summary cards: streak=${hasStreak}, précision=${hasPrecision}, révisions=${hasRevisions}`);
 
-        // All 4 summary cards should be there
+        // All 3 summary cards should be there
         expect(hasStreak).toBeTruthy();
-        expect(hasXP).toBeTruthy();
         expect(hasPrecision).toBeTruthy();
         expect(hasRevisions).toBeTruthy();
 
@@ -712,7 +630,6 @@ test.describe('Training Page Learning Integration', () => {
 
         expect(hasArena || hasValider).toBeTruthy();
 
-        // Should show XP counter (from userProgress, initially 0 for clean DB)
         // Should show puzzle counter "1/1" or similar
         const puzzleCounter = bodyText.match(/(\d+)\/(\d+)/);
         if (puzzleCounter) {
@@ -781,7 +698,7 @@ test.describe('Stats & ArenaStats Mobile', () => {
 
         // Check basic content visible
         const bodyText = await page.locator('body').innerText();
-        const hasStats = bodyText.includes('Statistiques') || bodyText.includes('XP');
+        const hasStats = bodyText.includes('Statistiques') ;
         console.log(`Stats page mobile has content: ${hasStats}`);
         expect(hasStats).toBeTruthy();
 
@@ -806,9 +723,8 @@ test.describe('Stats & ArenaStats Mobile', () => {
 
         // Summary cards should still be visible but stacked 2-by-2
         const bodyText = await page.locator('body').innerText();
-        const hasXP = bodyText.includes('XP');
-        const hasStreak = bodyText.includes('streak');
-        console.log(`Mobile summary: XP=${hasXP}, streak=${hasStreak}`);
+        const hasStreak = bodyText.includes('d’affilée');
+        console.log(`Mobile summary: streak=${hasStreak}`);
 
         await page.screenshot({
             path: `${SCREENSHOT_DIR}/pipeline-14-arena-stats-mobile.png`,
@@ -843,13 +759,12 @@ test.describe('Pipeline Consistency Checks', () => {
         console.log(`Stats page total numbers: ${numbers.length}, non-zero: ${nonZero.length}`);
 
         // With seeded data there should be meaningful non-zero numbers:
-        // streak (3), XP (1250), reviews (58), accuracy (83%), etc.
+        // streak (3), reviews (58), accuracy (83%), etc.
         expect(nonZero.length).toBeGreaterThan(5);
 
         // Ensure key sections rendered
         const sections = [
-            'streak',
-            'XP',
+            'd’affilée',
             'précision',
             'révisions',
             'Activité',
@@ -867,7 +782,7 @@ test.describe('Pipeline Consistency Checks', () => {
         console.log(`Sections found: ${foundSections.join(', ')}`);
         console.log(`Missing: ${sections.filter(s => !foundSections.includes(s)).join(', ')}`);
 
-        // At least 6/8 sections should be visible
+        // At least 6/7 sections should be visible
         expect(foundSections.length).toBeGreaterThanOrEqual(6);
 
         await page.screenshot({

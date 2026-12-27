@@ -68,16 +68,7 @@ test.describe('Stats page', () => {
 
         // Should show title
         await expect(page.getByText('Statistiques')).toBeVisible({ timeout: 10000 });
-        await expect(page.getByText('Votre progression d\'apprentissage')).toBeVisible();
-
-        // With no learning data, should show empty state or zero values
-        // XP Total card should exist
-        const xpCard = page.getByText('XP Total');
-        await expect(xpCard).toBeVisible();
-
-        // Streak card should exist
-        const streakCard = page.getByText('Streak');
-        await expect(streakCard).toBeVisible();
+        await expect(page.getByTestId('stats-sans-pseudo')).toBeVisible();
 
         await page.screenshot({
             path: `${SCREENSHOT_DIR}/stats-empty-desktop.png`,
@@ -102,20 +93,6 @@ test.describe('Stats page', () => {
         expect(bodyBox).toBeTruthy();
         // On mobile 375px viewport, body should not exceed viewport
         expect(bodyBox!.width).toBeLessThanOrEqual(376);
-    });
-
-    test('mastery distribution section exists', async ({ page, isMobile }) => {
-        test.skip(isMobile, 'Desktop only');
-        await page.goto('/stats');
-        await expect(page.getByText('Statistiques')).toBeVisible({ timeout: 10000 });
-
-        // Progress bar section should exist
-        const progressSection = page.getByText('mots maîtrisés');
-        // May not be visible if 0 words, check for empty state instead
-        const emptyState = page.getByText('Pas encore de données');
-        const hasProgress = await progressSection.isVisible().catch(() => false);
-        const hasEmpty = await emptyState.isVisible().catch(() => false);
-        expect(hasProgress || hasEmpty).toBeTruthy();
     });
 });
 
@@ -169,7 +146,7 @@ test.describe('Training page', () => {
         });
     });
 
-    test('training page header shows combo and XP counters', async ({ page, isMobile }) => {
+    test('training page header shows combo counter', async ({ page, isMobile }) => {
         test.skip(isMobile, 'Desktop only');
         await page.goto('/training');
 
@@ -322,9 +299,8 @@ test.describe('Arena Stats page', () => {
             await expect(title).toBeVisible({ timeout: 30000 });
         }
 
-        // Should have the 4 summary cards
-        await expect(page.getByText('jours de streak')).toBeVisible();
-        await expect(page.getByText('XP total')).toBeVisible();
+        // Should have the 3 summary cards
+        await expect(page.getByText('jours d’affilée')).toBeVisible();
         await expect(page.getByText('précision')).toBeVisible();
 
         // Back button should navigate to /arena

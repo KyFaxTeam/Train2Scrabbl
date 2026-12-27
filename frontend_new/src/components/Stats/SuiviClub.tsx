@@ -266,8 +266,8 @@ const Memoire: React.FC<{ stats: StatsJoueur; slug: string }> = ({ stats, slug }
 export const SuiviClub: React.FC<{ stats: StatsJoueur; slug: string }> = ({ stats, slug }) => (
     <>
         <OuJenSuis stats={stats} />
+        <Memoire stats={stats} slug={slug} />
         <JourParJour stats={stats} />
         <SurPlateau stats={stats} />
-        <Memoire stats={stats} slug={slug} />
     </>
 );

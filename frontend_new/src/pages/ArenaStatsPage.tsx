@@ -2,7 +2,7 @@
  * StatsPage - Main statistics dashboard for the Arena
  * 
  * Displays:
- * - Summary stats cards (streak, XP, reviews, accuracy)
+ * - Summary stats cards (streak, reviews, accuracy)
  * - Activity heatmap (365 days)
  * - Forecast chart (30 days)
  * - Retention stats
@@ -15,7 +15,6 @@ import { motion } from 'framer-motion';
 import {
     ArrowLeft,
     Flame,
-    Zap,
     Target,
     BookOpen,
     Loader2,
@@ -116,7 +115,7 @@ const StatsPage: React.FC = () => {
             {/* Content */}
             <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-6">
                 {/* Summary Cards */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                     <motion.div
                         initial={{ opacity: 0, y: 20 }}
                         animate={{ opacity: 1, y: 0 }}
@@ -127,20 +126,7 @@ const StatsPage: React.FC = () => {
                         <div className="text-2xl font-bold">
                             {summaryStats?.currentStreak || 0}
                         </div>
-                        <div className="text-sm opacity-80">jours de streak</div>
-                    </motion.div>
-
-                    <motion.div
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: 0.1 }}
-                        className="bg-gradient-to-br from-blue-500 to-indigo-500 rounded-xl p-4 text-white"
-                    >
-                        <Zap className="w-5 h-5 mb-2 opacity-80" />
-                        <div className="text-2xl font-bold">
-                            {summaryStats?.totalXP?.toLocaleString() || 0}
-                        </div>
-                        <div className="text-sm opacity-80">XP total</div>
+                        <div className="text-sm opacity-80">jours d’affilée</div>
                     </motion.div>
 
                     <motion.div

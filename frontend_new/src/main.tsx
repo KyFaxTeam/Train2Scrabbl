@@ -2,6 +2,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
 import './index.css'
+import './services/installation' // ecoute des le depart : l'evenement d'installation ne passe qu'une fois
 
 console.log('Main starting...');
 

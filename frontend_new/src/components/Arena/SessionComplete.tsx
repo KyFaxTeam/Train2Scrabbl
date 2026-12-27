@@ -1,6 +1,6 @@
 ﻿import React, { useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Trophy, Target, Clock, Zap, ArrowLeft, RotateCcw } from 'lucide-react';
+import { Trophy, Target, Clock, ArrowLeft, RotateCcw } from 'lucide-react';
 import { clsx } from 'clsx';
 import confetti from 'canvas-confetti';
 import type { SessionStats, WorldType } from '../../types/dictionary';
@@ -8,7 +8,6 @@ import { WORLD_NAMES } from '../../config/worlds';
 
 interface SessionCompleteProps {
     stats: SessionStats;
-    xpEarned: number;
     world: WorldType;
     onContinue: () => void;
     onBackToArena: () => void;
@@ -16,7 +15,6 @@ interface SessionCompleteProps {
 
 export const SessionComplete: React.FC<SessionCompleteProps> = ({
     stats,
-    xpEarned,
     world,
     onContinue,
     onBackToArena,
@@ -113,21 +111,6 @@ export const SessionComplete: React.FC<SessionCompleteProps> = ({
                     </div>
                     <div className="text-2xl font-bold text-slate-800">
                         {formatTime(stats.averageTimeMs)}
-                    </div>
-                </motion.div>
-
-                <motion.div
-                    initial={{ opacity: 0, x: 20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: 0.4 }}
-                    className="bg-amber-50 rounded-xl p-4 shadow-md border border-amber-200"
-                >
-                    <div className="flex items-center gap-2 text-amber-600 mb-1">
-                        <Zap className="w-4 h-4" />
-                        <span className="text-xs">XP gagnes</span>
-                    </div>
-                    <div className="text-2xl font-bold text-amber-600">
-                        +{xpEarned}
                     </div>
                 </motion.div>
             </div>

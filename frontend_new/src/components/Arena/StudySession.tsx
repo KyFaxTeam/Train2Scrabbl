@@ -12,7 +12,6 @@ import {
     isSessionComplete,
     getProgressPercent,
     getSessionStats,
-    calculateSessionXP,
 } from '../../services/arenaSessionService';
 import { recordDailyActivity } from '../../services/statsService';
 import { WORLD_NAMES } from '../../config/worlds';
@@ -124,7 +123,6 @@ export const StudySession: React.FC<StudySessionProps> = ({ singleEntry = false 
 
     const progress = session ? getProgressPercent(session) : 0;
     const stats = session ? getSessionStats(session) : null;
-    const xpEarned = stats ? calculateSessionXP(stats) : 0;
 
     if (loading) {
         return (
@@ -199,7 +197,6 @@ export const StudySession: React.FC<StudySessionProps> = ({ singleEntry = false 
                         <SessionComplete
                             key="complete"
                             stats={stats}
-                            xpEarned={xpEarned}
                             world={world as WorldType}
                             onContinue={handleContinue}
                             onBackToArena={handleBackToArena}

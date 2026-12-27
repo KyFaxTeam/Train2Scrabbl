@@ -28,10 +28,10 @@ import { BOARD_SIZE } from '../constants';
 import { useLearningStore } from '../store/useLearningStore';
 import { XPFeedback } from '../components/Learning/XPFeedback';
 import { useTouchDragDrop } from '../hooks/useTouchDragDrop';
-import type { XPReward, WordMastery } from '../types';
+import type { WordMastery } from '../types';
 import { clsx } from 'clsx';
 import confetti from 'canvas-confetti';
-import { RefreshCw, Check, Eye, Flame, Star, Loader2, AlertTriangle, Undo2, Shuffle, ArrowRight, ZoomIn, ZoomOut, X, SkipForward, LogIn, Dumbbell, Trophy, Layers, Gem, BookOpenCheck, ListChecks } from 'lucide-react';
+import { RefreshCw, Check, Eye, Flame, Loader2, AlertTriangle, Undo2, Shuffle, ArrowRight, ZoomIn, ZoomOut, X, SkipForward, LogIn, Dumbbell, Trophy, Layers, Gem, BookOpenCheck, ListChecks } from 'lucide-react';
 
 const MODE_KEY = 'faizers_training_mode';
 const ZOOM_KEY = 'faizers_training_zoom';
@@ -88,7 +88,6 @@ interface PlayResult {
     playedScore: number | null;
     bestScore: number | null;
     wordsFormed: string[];
-    xp: XPReward;
     mastery?: WordMastery;
     /** Le coup a commenter (celui du joueur s'il a trouve, sinon la solution). */
     coup: { word: string; row: number; col: number; direction: 'H' | 'V' };
@@ -102,7 +101,7 @@ interface TrainingPageProps {
 }
 
 const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => {
-    const { recordTestResult, sessionCorrectStreak, userProgress, startSession, endSession } = useLearningStore();
+    const { recordTestResult, sessionCorrectStreak, startSession, endSession } = useLearningStore();
 
     const [puzzles, setPuzzles] = useState<Puzzle[]>([]);
     const [currentPuzzleIndex, setCurrentPuzzleIndex] = useState(0);
@@ -789,7 +788,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     const enregistrer = async (puzzle: Puzzle, correct: boolean, review: MoveReview | null, title: string) => {
         const responseTime = Date.now() - puzzleStartTime;
         await suivreExercice(puzzle, correct ? 'trouve' : 'solution');
-        const { mastery, xp } = await recordTestResult(buildWordId(puzzle), correct, responseTime);
+        const { mastery } = await recordTestResult(buildWordId(puzzle), correct, responseTime);
         clore(puzzle);
         noterExercice({
             mot: puzzle.solution.word,
@@ -826,7 +825,6 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
             playedScore: review?.verdict.score ?? null,
             bestScore: review?.top?.score ?? (correct ? null : puzzle.solution.score),
             wordsFormed: review?.verdict.wordsFormed ?? [],
-            xp,
             mastery,
             coup: correct && review?.verdict.word && review.verdict.direction
                 ? { word: review.verdict.word, row: review.verdict.row ?? 0, col: review.verdict.col ?? 0, direction: review.verdict.direction }
@@ -1453,12 +1451,6 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                             <span className="font-bold text-sm">{sessionCorrectStreak}</span>
                         </div>
                     )}
-                    {userProgress && (
-                        <div className="hidden sm:flex items-center gap-1 text-emerald-600 px-1.5" title="XP">
-                            <Star className="w-4 h-4" />
-                            <span className="font-bold text-sm">{userProgress.totalXP}</span>
-                        </div>
-                    )}
                     <button
                         onClick={() => setVoirMots(true)}
                         data-testid="training-mes-mots"
@@ -1723,7 +1715,6 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                     correct={lastResult.correct}
                     title={lastResult.title}
                     word={lastResult.correct ? lastResult.playedWord : lastResult.expectedWord}
-                    xp={lastResult.xp}
                     mastery={lastResult.mastery}
                     continueLabel={lastResult.correct
                         ? (currentPuzzleIndex < puzzles.length - 1 ? 'Exercice suivant' : 'Nouveau lot')

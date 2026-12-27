@@ -1,14 +1,46 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { MobileNav } from './MobileNav';
 import { SmartPopup } from '../Learning';
 import { useLearningStore } from '../../store/useLearningStore';
 import { isPosterSeen } from '../Challenge/challengeFlags';
 import { CHALLENGE_END_MS } from '../../services/challengeService';
+import { noterVisite, peutProposer } from '../../services/installation';
+import { entretenirNotifs } from '../../services/notifications';
 
 // L'affiche du Challenge 125 tire Firebase : chargee a part, un peu apres le premier ecran,
 // et seulement sur un appareil qui ne l'a pas encore vue (pendant le challenge actif).
 const ChallengeAnnouncement = lazy(() => import('../Challenge/ChallengeAnnouncement'));
+
+const PropositionAppli = lazy(() => import('../Application/PropositionAppli'));
+
+/** Peu apres l'ouverture, jamais en meme temps que l'affiche d'un challenge. */
+function usePropositionAppli(): number | null {
+    const [visites, setVisites] = useState<number | null>(null);
+    useEffect(() => {
+        const n = noterVisite();
+        if (Date.now() < CHALLENGE_END_MS && !isPosterSeen()) return;
+        if (!peutProposer('installer', n) && !peutProposer('notifier', n)) return;
+        const t = setTimeout(() => setVisites(n), 1200);
+        return () => clearTimeout(t);
+    }, []);
+    return visites;
+}
+
+/** Entretient l'abonnement, et ouvre la page d'une notification touchee quand le site est deja ouvert. */
+function useNotifications() {
+    const navigate = useNavigate();
+    useEffect(() => { void entretenirNotifs(); }, []);
+    useEffect(() => {
+        if (!('serviceWorker' in navigator)) return;
+        const recu = (e: MessageEvent) => {
+            if (e.data?.type === 'faizers-ouvrir' && typeof e.data.page === 'string') navigate(`/${e.data.page}`);
+        };
+        navigator.serviceWorker.addEventListener('message', recu);
+        return () => navigator.serviceWorker.removeEventListener('message', recu);
+    }, [navigate]);
+}
 
 function useAfficheChallenge(): boolean {
     const [show, setShow] = useState(false);
@@ -27,6 +59,8 @@ interface LayoutProps {
 export const Layout: React.FC<LayoutProps> = ({ children }) => {
     const initialize = useLearningStore(state => state.initialize);
     const afficheChallenge = useAfficheChallenge();
+    const visites = usePropositionAppli();
+    useNotifications();
 
     // Initialize learning store on mount
     useEffect(() => {
@@ -57,6 +91,12 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
             {afficheChallenge && (
                 <Suspense fallback={null}>
                     <ChallengeAnnouncement />
+                </Suspense>
+            )}
+
+            {visites !== null && (
+                <Suspense fallback={null}>
+                    <PropositionAppli visites={visites} />
                 </Suspense>
             )}
         </div>

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "faizers-notifs",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  // Toutes les dix minutes : nouveautes du club, puis rappels du soir
+  "triggers": { "crons": ["*/10 * * * *"] },
+  "vars": {
+    "BASE": "https://wwl-faizers-default-rtdb.europe-west1.firebasedatabase.app/verb_mastery",
+    "SITE": "https://wwl-faizers.web.app",
+    "ORIGINES": "https://wwl-faizers.web.app,https://wwl-faizers.firebaseapp.com,https://kyfaxteam.github.io"
+  },
+  // Base creee au premier deploiement (27-12-2026)
+  "d1_databases": [{ "binding": "DB", "database_name": "faizers-notifs", "database_id": "53869120-a8ac-4e53-80b7-1a5a1f4d6021", "migrations_dir": "./migrations" }]
+}

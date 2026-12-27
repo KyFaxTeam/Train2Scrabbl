@@ -2,7 +2,7 @@ import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Check, X, Clock, ArrowRight } from 'lucide-react';
 import { clsx } from 'clsx';
-import type { XPReward, WordMastery } from '../../types';
+import type { WordMastery } from '../../types';
 
 interface XPFeedbackProps {
     isOpen: boolean;
@@ -11,7 +11,6 @@ interface XPFeedbackProps {
     title: string;
     /** Le mot, sous le titre - joué si correct, attendu sinon. */
     word?: string;
-    xp: XPReward;
     mastery?: WordMastery;
     /**
      * Le débriefing du coup : mots formés, score obtenu, meilleur collage.
@@ -31,19 +30,12 @@ export const XPFeedback: React.FC<XPFeedbackProps> = ({
     correct,
     title,
     word,
-    xp,
     mastery,
     details,
     continueLabel = 'Continuer',
     onContinue,
     secondaryAction
 }) => {
-    const lignesXP = xp.breakdown.map(line => {
-        const points = line.match(/^\+\d+ XP/)?.[0] ?? '';
-        const raison = line.replace(/^\+\d+ XP\s*/, '').replace(/[()]/g, '');
-        return { points, raison: raison.charAt(0).toUpperCase() + raison.slice(1) };
-    });
-
     return (
         <AnimatePresence>
             {isOpen && (
@@ -88,22 +80,6 @@ export const XPFeedback: React.FC<XPFeedbackProps> = ({
 
                         {/* Le coup : ce qui compte d'abord pour un joueur de scrabble */}
                         {details && <div className="px-6 py-4">{details}</div>}
-
-                        {/* L'XP gagnée, en second plan */}
-                        {correct && xp.total > 0 && (
-                            <div className="mx-6 border-t border-slate-100 py-4 space-y-1.5 text-sm">
-                                {lignesXP.map((l, i) => (
-                                    <div key={i} className="flex items-center justify-between">
-                                        <span className="text-slate-500">{l.raison}</span>
-                                        <span className="font-semibold text-slate-700">{l.points}</span>
-                                    </div>
-                                ))}
-                                <div className="flex items-center justify-between pt-1.5">
-                                    <span className="font-bold text-slate-800">Total</span>
-                                    <span className="font-bold text-lg text-emerald-600">+{xp.total} XP</span>
-                                </div>
-                            </div>
-                        )}
 
                         {/* Actions, avec la prochaine révision juste au-dessus */}
                         <div className="px-6 pb-6 pt-2 flex flex-col gap-2">

@@ -167,6 +167,16 @@ export async function lireStatsJoueur(slug: string): Promise<StatsJoueur> {
     return { places, jours, journal, validations, ...series(new Set(Object.keys(jours).filter(id => jours[id].volume > 0))) };
 }
 
+/** Lots valides et jours joues depuis lundi. */
+export function semaineEnCours(jours: StatsJoueur['jours']): { lots: number; actifs: number } {
+    const lundi = lundiDe(jourLocal());
+    const semaine = Array.from({ length: 7 }, (_, i) => jours[ajouterJours(lundi, i)]).filter(Boolean);
+    return {
+        lots: semaine.reduce((n, j) => n + j.lotsDefi.length + CATEGORIES.reduce((m, c) => m + (j.lots[c]?.length ?? 0), 0), 0),
+        actifs: semaine.filter(j => j.volume > 0).length,
+    };
+}
+
 // ---------- plateau, semaine par semaine ----------
 
 export interface SemainePlateau { lundi: string; grilles: number; trouvees: number; points: number; secondes: number | null }

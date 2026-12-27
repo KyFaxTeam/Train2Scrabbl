@@ -46,6 +46,8 @@ test('Stats montre les quatre catégories, par date', async ({ page }, info) => 
     await expect(page.getByTestId('stats-place-verbes')).toContainText('Plateau lot 2 · 1/30');
     await expect(page.getByTestId('stats-place-longs')).toContainText('Lot 1 · à commencer');
     await expect(page.getByText('jours d’affilée')).toBeVisible();
+    await expect(page.getByTestId('stats-en-bref')).toContainText(/1\s*lot validé/);
+    await expect(page.locator('body')).not.toContainText(/\bXP\b|Achievements|Réponses rapides/);
 
     const auj = page.getByTestId(`stats-jour-${idJour(midi)}`);
     await expect(auj).toContainText('9/11');

@@ -190,22 +190,6 @@ export function getSessionStats(session: StudySession): SessionStats {
     };
 }
 
-/**
- * Calculate XP earned from session
- */
-export function calculateSessionXP(stats: SessionStats): number {
-    // Base XP per entry studied
-    const baseXP = stats.total * 5;
-    
-    // Bonus for correct answers
-    const correctBonus = (stats.good * 5) + (stats.easy * 10);
-    
-    // Accuracy bonus
-    const accuracyBonus = stats.accuracy >= 80 ? 20 : stats.accuracy >= 60 ? 10 : 0;
-    
-    return baseXP + correctBonus + accuracyBonus;
-}
-
 // ============================================================================
 // RATING HELPERS
 // ============================================================================
