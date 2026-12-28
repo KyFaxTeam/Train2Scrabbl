@@ -16,6 +16,7 @@ import ArenaPage from './pages/ArenaPage';
  * paresseuse ajouterait un aller-retour au demarrage sans rien economiser.
  */
 const TrainingPage = lazy(() => import('./pages/TrainingPage'));
+const GrillePage = lazy(() => import('./pages/GrillePage'));
 const StatsPage = lazy(() => import('./pages/StatsPage'));
 const ArenaStatsPage = lazy(() => import('./pages/ArenaStatsPage'));
 const StudySession = lazy(() =>
@@ -81,6 +82,9 @@ function destinationTraining(search: string): string | null {
 
 const TrainingRoute: React.FC = () => {
   const { search } = useLocation();
+  // Une grille partagee : elle s'ouvre telle quelle, sans compte
+  const grille = new URLSearchParams(search).get('grille');
+  if (grille !== null) return <GrillePage key={grille} code={grille} />;
   const cible = destinationTraining(search);
   return cible ? <Navigate to={cible} replace /> : <TrainingPage />;
 };

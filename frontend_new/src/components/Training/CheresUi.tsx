@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { clsx } from 'clsx';
 import { Check, Gem, RefreshCw, Share2, SkipForward, Sparkles, Target, X } from 'lucide-react';
+import { partager as envoyer } from '../../services/partage';
 import { LETTRES_CHERES, VALEUR_CHERE, lienCheres, type LigneBilan } from './cheres';
 
 /** Première visite du mode : la règle du jeu en trois lignes, puis on joue. */
@@ -67,18 +68,7 @@ export const CheresBilan: React.FC<{
 
     const partager = async () => {
         const texte = `J'ai trouvé ${tops} top${tops > 1 ? 's' : ''} sur ${lignes.length} aux lettres chères (${points} pts) sur Faizers. Tu fais mieux ?`;
-        const url = lienCheres();
-        const nav = navigator as Navigator & { share?: (d: ShareData) => Promise<void> };
-        if (nav.share) {
-            try { await nav.share({ title: 'Faizers · Lettres chères', text: texte, url }); return; }
-            catch { /* partage annulé : on n'insiste pas */ return; }
-        }
-        try {
-            await navigator.clipboard.writeText(`${texte} ${url}`);
-            setCopie(true);
-        } catch {
-            window.open(`https://wa.me/?text=${encodeURIComponent(`${texte} ${url}`)}`, '_blank', 'noopener');
-        }
+        if (await envoyer('Faizers · Lettres chères', texte, lienCheres()) === 'copie') setCopie(true);
     };
 
     const message = tops === lignes.length ? 'Sans faute !'

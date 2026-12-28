@@ -216,4 +216,12 @@ export class EngineWorkerClient {
         );
         return result;
     }
+
+    /** Le top d'une grille : le meilleur coup tout court avec ce chevalet. */
+    public async meilleurCoup(initialTiles: PlacedTile[], rack: string[]): Promise<ScoredPlacement | null> {
+        const { result } = await this.call<ScoredPlacement | null>(
+            'BEST_MOVE', { initialTiles, rack }, CHECK_TIMEOUT_MS, 'Recherche du top'
+        );
+        return result;
+    }
 }

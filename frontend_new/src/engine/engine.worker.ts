@@ -183,6 +183,12 @@ self.onmessage = async (e: MessageEvent) => {
             return;
         }
 
+        if (type === 'BEST_MOVE') {
+            const { initialTiles, rack } = payload as { initialTiles: PlacedTile[]; rack: string[] };
+            self.postMessage({ type: 'CHECK_SUCCESS', payload: new MoveChecker(lexicon, initialTiles).findBestMove(rack), callId });
+            return;
+        }
+
         if (type === 'CHECK_MOVE') {
             const { initialTiles, placedTiles, rack, targetVerb, anyMoveTop } = payload as {
                 initialTiles: PlacedTile[];

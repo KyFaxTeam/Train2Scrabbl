@@ -4,7 +4,7 @@ import type { Puzzle, TrainingMode } from '../services/trainingService';
 import { pseudoCourant, AucunVerbeJoue } from '../services/verbTargetsService';
 import { firebaseVerbsService } from '../services/firebaseVerbsService';
 import { firebaseExpensiveService } from '../services/firebaseExpensiveService';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useCapTraining } from '../components/Challenge/useChallenge';
 import { TrainingBubble } from '../components/Challenge/TrainingBubble';
 import { challengeService, isTrainingCardPending, CHALLENGE_START_MS, CHALLENGE_END_MS } from '../services/challengeService';
@@ -17,6 +17,8 @@ import {
     type CleRevue, type EtatLot, type IssueGrille, type RevueLot,
 } from '../services/trainingProgressService';
 import { choisirMelange, garderSession, lireSession, melangeChoisi, marquerFinie, oublierSession, type SessionTraining } from '../services/trainingSession';
+import { lienGrille } from '../services/grillePartagee';
+import { partager } from '../services/partage';
 import { PROGRAMMES } from '../data/programmesClub';
 import { noterExercice } from '../services/trainingHistory';
 import { lireObligatoires, ordreDuLot } from '../services/journalErreurs';
@@ -31,7 +33,7 @@ import { useTouchDragDrop } from '../hooks/useTouchDragDrop';
 import type { WordMastery } from '../types';
 import { clsx } from 'clsx';
 import confetti from 'canvas-confetti';
-import { RefreshCw, Check, Eye, Flame, Loader2, AlertTriangle, Undo2, Shuffle, ArrowRight, ZoomIn, ZoomOut, X, SkipForward, LogIn, Dumbbell, Trophy, Layers, Gem, BookOpenCheck, ListChecks } from 'lucide-react';
+import { RefreshCw, Check, Eye, Flame, Loader2, AlertTriangle, Undo2, Shuffle, ArrowRight, ZoomIn, ZoomOut, X, SkipForward, LogIn, Dumbbell, Trophy, Layers, Gem, BookOpenCheck, ListChecks, Share2 } from 'lucide-react';
 
 const MODE_KEY = 'faizers_training_mode';
 const ZOOM_KEY = 'faizers_training_zoom';
@@ -98,9 +100,15 @@ interface TrainingPageProps {
     modeFixe?: TrainingMode;
     /** Verbes sans pseudo ou sans lot joue : le club ouvre son pseudo ou ses lots. */
     versLeClub?: () => void;
+    /**
+     * Une seule grille, recue par un lien : on y cherche le top. Elle se joue hors
+     * des lots, donc rien n'est inscrit au suivi du joueur ni a sa session.
+     */
+    partagee?: Puzzle;
 }
 
-const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => {
+const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub, partagee }) => {
+    const navigate = useNavigate();
     const { recordTestResult, sessionCorrectStreak, startSession, endSession } = useLearningStore();
 
     const [puzzles, setPuzzles] = useState<Puzzle[]>([]);
@@ -149,6 +157,13 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     const attenteSuivante = useRef(false);
     const [attente, setAttente] = useState(false);
     const annonceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const annoncer = (texte: string) => {
+        setAnnonce(texte);
+        if (annonceTimer.current) clearTimeout(annonceTimer.current);
+        annonceTimer.current = setTimeout(() => setAnnonce(null), 2600);
+    };
+    /** Le lien de la grille affichee vient d'etre copie (navigateur sans fenetre de partage). */
+    const [lienCopie, setLienCopie] = useState(false);
     const batchToken = useRef(0);
     const resolvingPuzzle = useRef(false);
     /** Derniere grille enregistree (trouvee, ratee ou passee) : elle ne se rejoue pas au retour. */
@@ -165,8 +180,8 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
 
     // L'ancienne adresse /training ramene au dernier club ou l'on s'est entraine
     useEffect(() => {
-        if (modeFixe) try { localStorage.setItem(MODE_KEY, modeFixe); } catch { /* sans consequence */ }
-    }, [modeFixe]);
+        if (modeFixe && !partagee) try { localStorage.setItem(MODE_KEY, modeFixe); } catch { /* sans consequence */ }
+    }, [modeFixe, partagee]);
 
     // Si le challenge est terminé, on bascule automatiquement le mode hors de 'cap'
     useEffect(() => {
@@ -288,7 +303,10 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     useEffect(() => {
         startSession();
         // Le mode CAP attend le training du joueur (effet suivant)
-        if (mode !== 'cap' && !ouvrirLotDemande() && !reprendre(mode)) lancer(mode);
+        if (partagee) {
+            setPuzzles([partagee]);
+            setupPuzzle(partagee);
+        } else if (mode !== 'cap' && !ouvrirLotDemande() && !reprendre(mode)) lancer(mode);
         return () => {
             sauver();
             batchToken.current++; // les grilles encore en calcul n'interessent plus personne
@@ -301,7 +319,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     // mise en veille du telephone lisent la derniere, pas celle de leur fermeture.
     const aGarder = useRef<{ mode: TrainingMode; debut: number; session: Omit<SessionTraining, 'ecoule' | 'finie'> } | null>(null);
     useEffect(() => {
-        aGarder.current = puzzles.length === 0 ? null : {
+        aGarder.current = partagee || puzzles.length === 0 ? null : {
             mode, debut: puzzleStartTime,
             session: {
                 puzzles, index: currentPuzzleIndex, poses: placedTiles, chevalet: rackTiles,
@@ -365,6 +383,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         setRackTiles(puzzle.rack.map((char, i) => ({ char, id: i, used: false })));
         setPuzzleStartTime(Date.now());
         setShowXPFeedback(false);
+        setLienCopie(false);
     };
 
     const changerMode = (m: TrainingMode) => {
@@ -663,7 +682,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
      *  mot. Avec une cle en deux morceaux, le mot enregistre etait la chaine
      *  vide - et les revisions qui revenaient plus tard ne portaient sur rien. */
     /** Mots courts : on cherche le meilleur coup de la grille, pas un scrabble. */
-    const topCherche = mode === 'cheres' || mode === 'courts';
+    const topCherche = !!partagee || mode === 'cheres' || mode === 'courts';
 
     const buildWordId = (puzzle: Puzzle) => `${[...puzzle.rack].sort().join('')}--${puzzle.solution.word}`;
 
@@ -788,9 +807,9 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     const enregistrer = async (puzzle: Puzzle, correct: boolean, review: MoveReview | null, title: string) => {
         const responseTime = Date.now() - puzzleStartTime;
         await suivreExercice(puzzle, correct ? 'trouve' : 'solution');
-        const { mastery } = await recordTestResult(buildWordId(puzzle), correct, responseTime);
+        const mastery = partagee ? undefined : (await recordTestResult(buildWordId(puzzle), correct, responseTime)).mastery;
         clore(puzzle);
-        noterExercice({
+        if (!partagee) noterExercice({
             mot: puzzle.solution.word,
             joue: correct ? review?.verdict.word : undefined,
             tirage: [...puzzle.rack].sort().join(''),
@@ -883,11 +902,12 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
 
         if (topCherche) {
             const isTop = (verdict.score ?? 0) >= puzzle.solution.score;
-            const isTarget = played === expected;
+            // Grille partagee : le meme mot pose ailleurs, pour moins de points, n'est pas le top
+            const isTarget = !partagee && played === expected;
             if (!isTarget && !isTop) {
                 resolvingPuzzle.current = false;
                 setFeedback('refused');
-                setRefusal(`${played} est jouable (${verdict.score} pts), mais ce n’est pas le top (${puzzle.solution.score} pts). ${mode === 'courts' ? `Cherche un mot de ${expected.length} lettres.` : 'Trouve le meilleur coup avec ta lettre chère !'}`);
+                setRefusal(`${played} est jouable (${verdict.score} pts), mais ce n’est pas le top (${puzzle.solution.score} pts). ${partagee ? 'Cherche encore.' : mode === 'courts' ? `Cherche un mot de ${expected.length} lettres.` : 'Trouve le meilleur coup avec ta lettre chère !'}`);
                 return;
             }
         } else if (!scrabble) {
@@ -927,7 +947,8 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
             return;
         }
 
-        const title = mode === 'cheres' ? 'Mot à lettre chère trouvé !'
+        const title = partagee ? 'Top trouvé !'
+            : mode === 'cheres' ? 'Mot à lettre chère trouvé !'
             : mode === 'courts' ? 'Top de la grille !'
             : puzzle.rack.length !== 7 ? 'Conjugaison trouvée !'
             : targetFound ? 'Scrabble !' : 'Autre scrabble accepté';
@@ -988,14 +1009,24 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
         if (puzzle.origine?.source.startsWith('cheres-')) {
             setBilan(prev => [...prev, { mot: puzzle.solution.word, statut: 'passe', score: 0, top: puzzle.solution.score }]);
         }
-        setAnnonce(puzzle.revue
+        annoncer(puzzle.revue
             ? `Passé : ce mot du lot ${puzzle.revue.lot} reviendra avant la fin de la révision.`
             : puzzle.origine?.source === 'cap'
             ? 'Passé : ce verbe reste dans ton training CAP et reviendra.'
             : 'Passé sans voir la réponse : ce tirage reviendra plus tard.');
-        if (annonceTimer.current) clearTimeout(annonceTimer.current);
-        annonceTimer.current = setTimeout(() => setAnnonce(null), 2600);
         nextPuzzle();
+    };
+
+    /** Envoyer cette grille : la meme grille et le meme chevalet, sans la reponse. */
+    const partagerGrille = async () => {
+        if (!currentPuzzle) return;
+        const texte = monCoup
+            ? `J’ai fait ${monCoup.score} pts sur cette grille de Scrabble. Et toi ?`
+            : 'Trouve le meilleur coup sur cette grille de Scrabble !';
+        const url = lienGrille({ initialTiles: currentPuzzle.boardConfig.initialTiles, rack: currentPuzzle.rack });
+        if (await partager('Faizers · Une grille à résoudre', texte, url) !== 'copie') return;
+        setLienCopie(true);
+        annoncer('Lien copié : colle-le dans WhatsApp.');
     };
 
     /** Apres une reussite : fermer la fenetre et montrer le meilleur scrabble sur le plateau. */
@@ -1026,6 +1057,10 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
     };
 
     const nextPuzzle = () => {
+        if (partagee) {
+            navigate('/training');
+            return;
+        }
         if (currentPuzzleIndex < puzzles.length - 1) {
             const nextIndex = currentPuzzleIndex + 1;
             setCurrentPuzzleIndex(nextIndex);
@@ -1415,7 +1450,8 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                 <div className="flex items-center gap-2 min-w-0">
                     {!modeFixe && <h1 className="hidden lg:block text-lg font-bold text-slate-800 mr-1">Entraînement</h1>}
                     {boutonsMode}
-                    {CLE_DU_MODE[mode] && (
+                    {partagee && <span className="text-sm font-bold text-slate-800">Grille partagée</span>}
+                    {!partagee && CLE_DU_MODE[mode] && (
                         <button
                             onClick={() => setVoirLots(true)}
                             data-testid="training-reviser-lot"
@@ -1430,10 +1466,10 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                                 : 'Réviser un lot'}
                         </button>
                     )}
-                    <span className={clsx((!modeFixe || revue) && 'hidden sm:inline', 'text-xs text-slate-400 font-medium tabular-nums')}>
+                    {!partagee && <span className={clsx((!modeFixe || revue) && 'hidden sm:inline', 'text-xs text-slate-400 font-medium tabular-nums')}>
                         {currentPuzzleIndex + 1}/{puzzles.length}
-                    </span>
-                    <span className={clsx(
+                    </span>}
+                    {!partagee && <span className={clsx(
                         'hidden sm:inline text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full',
                         currentPuzzle.metadata.difficulty === 'difficile' ? 'bg-red-100 text-red-600'
                             : currentPuzzle.metadata.difficulty === 'moyen' ? 'bg-amber-100 text-amber-700'
@@ -1442,7 +1478,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                         title={`${currentPuzzle.metadata.legalPlacements} collages légaux de ce mot sur ce plateau`}
                     >
                         {DIFFICULTY_LABEL[currentPuzzle.metadata.difficulty]}
-                    </span>
+                    </span>}
                 </div>
                 <div className="flex items-center shrink-0">
                     {sessionCorrectStreak > 0 && (
@@ -1471,19 +1507,22 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                             {zoomActif ? <ZoomOut className="w-[18px] h-[18px]" /> : <ZoomIn className="w-[18px] h-[18px]" />}
                         </button>
                     )}
+                    <button onClick={partagerGrille} data-testid="training-partager" title="Partager cette grille" aria-label="Partager cette grille" className={iconeHeader}>
+                        <Share2 className="w-[18px] h-[18px]" />
+                    </button>
                     {!revealSolution && (
                         <>
-                            <button onClick={passer} title="Passer, sans voir la réponse" aria-label="Passer, sans voir la réponse" className={texteHeader}>
+                            {!partagee && <button onClick={passer} title="Passer, sans voir la réponse" aria-label="Passer, sans voir la réponse" className={texteHeader}>
                                 <SkipForward className="hidden sm:block w-4 h-4" /> Passer
-                            </button>
+                            </button>}
                             <button onClick={abandonner} title="Voir la solution" aria-label="Voir la solution" className={texteHeader}>
                                 <Eye className="hidden sm:block w-4 h-4" /> Solution
                             </button>
                         </>
                     )}
-                    <button onClick={() => lancer(mode)} title="Nouveau lot d'exercices" aria-label="Nouveau lot d'exercices" className={clsx(iconeHeader, 'hidden sm:inline-flex')}>
+                    {!partagee && <button onClick={() => lancer(mode)} title="Nouveau lot d'exercices" aria-label="Nouveau lot d'exercices" className={clsx(iconeHeader, 'hidden sm:inline-flex')}>
                         <RefreshCw className="w-[18px] h-[18px]" />
-                    </button>
+                    </button>}
                 </div>
             </div>
 
@@ -1504,6 +1543,11 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
             {!revealSolution && origine?.source === 'cap' && (
                 <p data-testid="training-cap-objective" className="shrink-0 px-3 py-1 text-center text-xs text-slate-600">
                     Conjugue <strong className="font-mono text-slate-900">{origine.verbe}</strong> et pose tous les jetons.
+                </p>
+            )}
+            {partagee && !revealSolution && (
+                <p data-testid="training-partage-objective" className="shrink-0 bg-emerald-700 px-3 py-1.5 text-center text-xs text-white">
+                    Top à trouver : <strong>{partagee.solution.score} pts</strong>. Touche une case, puis tes lettres.
                 </p>
             )}
             {mode === 'longs' && (
@@ -1539,7 +1583,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                     </div>
                 );
             })()}
-            {!revealSolution && (mode === 'verbes' || mode === 'libre') && (
+            {!partagee && !revealSolution && (mode === 'verbes' || mode === 'libre') && (
                 <p data-testid="training-consigne" className="shrink-0 px-3 py-1 text-center text-xs text-slate-600">
                     Une case, puis tes 7 lettres{mode === 'verbes' ? <> : un verbe {revue ? <>du <strong>lot {revue.lot}</strong></> : 'de tes lots'}, conjugué.</> : revue ? <> : un mot du <strong>lot {revue.lot}</strong>.</> : ' en un seul mot.'}
                 </p>
@@ -1554,7 +1598,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                             <>Ton coup · <strong className="text-slate-800">{monCoup.word}</strong> · {monCoup.score} pts</>
                         ) : (
                             <>
-                                {correction ? (topCherche ? 'Top de la grille' : 'Meilleur scrabble de la grille') : 'Solution de l’exercice'}
+                                {partagee ? 'Top de la grille' : correction ? (topCherche ? 'Top de la grille' : 'Meilleur scrabble de la grille') : 'Solution de l’exercice'}
                                 {' '}· <strong className="text-slate-800">{(correction ?? currentPuzzle.solution).word}</strong>
                                 {' '}· {(correction ?? currentPuzzle.solution).score} pts
                                 {origine && !correction && !origine.source.startsWith('cheres-') && <> · de <strong className="text-slate-800">{origine.verbe}</strong></>}
@@ -1717,7 +1761,7 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                     word={lastResult.correct ? lastResult.playedWord : lastResult.expectedWord}
                     mastery={lastResult.mastery}
                     continueLabel={lastResult.correct
-                        ? (currentPuzzleIndex < puzzles.length - 1 ? 'Exercice suivant' : 'Nouveau lot')
+                        ? partagee ? 'D’autres grilles' : (currentPuzzleIndex < puzzles.length - 1 ? 'Exercice suivant' : 'Nouveau lot')
                         : 'Voir le coup sur le plateau'}
                     details={
                         <div className="space-y-3 text-sm">
@@ -1783,6 +1827,12 @@ const TrainingPage: React.FC<TrainingPageProps> = ({ modeFixe, versLeClub }) => 
                                         </p>
                                     )}
                                 </div>
+                            )}
+                            {lastResult.correct && (
+                                <button onClick={partagerGrille} data-testid="training-partager-resultat"
+                                    className="w-full py-2.5 rounded-xl font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-colors inline-flex items-center justify-center gap-2">
+                                    {lienCopie ? <><Check className="w-4 h-4" /> Lien copié</> : <><Share2 className="w-4 h-4" /> Partager cette grille</>}
+                                </button>
                             )}
                             {mode === 'verbes' && !pseudo && (
                                 <p className="text-xs text-slate-400">
