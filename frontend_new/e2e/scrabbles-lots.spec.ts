@@ -88,6 +88,42 @@ test('scrabble trouve : 1,5 s de lecture par autre mot, puis le tirage suivant s
     expect(session).toMatchObject({ currentIndex: i, validationScore: i });
 });
 
+// Tous les clubs de cette page : un tirage a un seul mot filait en 1,1 s (decembre 2026)
+for (const { cle, url } of [
+    { cle: 'sept', url: '/scrabbles' }, { cle: 'longs', url: '/scrabbles/8' },
+    { cle: 'cheres', url: '/cheres' }, { cle: 'courts', url: '/courts' },
+]) {
+    test(`${cle} : un tirage a un seul mot, trouve, reste affiche 4 s`, async ({ page }) => {
+        test.setTimeout(90_000);
+        await entrer(page, url);
+        await page.getByRole('button', { name: /Lancer la Certification/ }).click();
+        for (let i = 1; i < 30; i++) {
+            await expect(page.getByText(`Tirage ${i} / 30`)).toBeVisible();
+            const pose = await page.getByTestId('lettres-posees').isVisible()
+                ? await page.getByTestId('lettres-posees').locator('span').allInnerTexts() : [];
+            const lettres = tri([...pose, ...await page.getByTestId('verb-tile').allInnerTexts()].join(''));
+            const mots = await page.evaluate(async ({ c, l, base }) => {
+                const { PROGRAMMES } = await import(/* @vite-ignore */ '/src/data/programmesClub.ts' as string);
+                const f = PROGRAMMES[c].lot(0).find((x: { word: string; base?: string }) => [...x.word].sort().join('') === l && (!x.base || x.base === base));
+                return PROGRAMMES[c].solutions(f.word) as string[];
+            }, { c: cle, l: lettres, base: pose.join('') });
+            const suivant = page.getByRole('button', { name: /Suivant/ });
+            for (const m of mots) {
+                if (await suivant.isVisible()) break;
+                await page.getByTestId('verb-answer-form').locator('input').fill(m);
+            }
+            await expect(suivant).toBeVisible();
+            if (mots.length > 1) { await page.keyboard.press('Enter'); continue; }
+            const debut = Date.now();
+            await expect(page.getByText(`Tirage ${i + 1} / 30`)).toBeVisible({ timeout: 8_000 });
+            expect(Date.now() - debut).toBeGreaterThan(3500);
+            expect(Date.now() - debut).toBeLessThan(5500);
+            return;
+        }
+        throw new Error('aucun tirage a un seul mot');
+    });
+}
+
 test('le programme Lettres cheres garde son format', async ({ page }) => {
     await entrer(page, '/cheres');
     await expect(page.getByText('Programme de 30 mots Lettres Chères')).toBeVisible();

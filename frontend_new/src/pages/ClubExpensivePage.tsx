@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, Suspense, lazy } from 'react';
 import { Link } from 'react-router-dom';
+import { MOT_TROUVE_MS } from '../services/tempsDeLecture';
 import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import {
@@ -829,12 +830,12 @@ export const ClubExpensivePage: React.FC<{ cle?: CleProgramme }> = ({ cle = 'che
     if (valeur.length === currentRack.length && !currentExpectedSolutions.includes(valeur) && !h.faux.includes(valeur)) h.faux.push(valeur);
   };
 
-  // Scrabbles : le temps de lire les mots du tirage qu'on n'a pas trouvés, avant de passer au suivant
+  // Le temps de lire avant le tirage suivant ; dans les scrabbles, il s'allonge avec les mots qu'on n'a pas trouvés
   const tempsDeLecture = (trouve: boolean) => {
     const aLire = scrabbles ? currentExpectedSolutions.length - (trouve ? 1 : 0)
       : !trouve ? currentExpectedSolutions.length : 0;
     // 4 et 5 lettres, Lettres chères : la définition est sous chaque mot, il faut le temps de la lire
-    return Math.max(trouve ? 1100 : 3800, aLire && 1500 + aLire * (scrabbles ? 1500 : 2500));
+    return Math.max(trouve ? MOT_TROUVE_MS : 3800, aLire && 1500 + aLire * (scrabbles ? 1500 : 2500));
   };
 
   // Révélation d'échec

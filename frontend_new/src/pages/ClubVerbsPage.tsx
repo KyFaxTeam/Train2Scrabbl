@@ -51,6 +51,7 @@ import {
   type ClubActivityEvent,
   type ActiveSessionData,
 } from '../services/firebaseVerbsService';
+import { MOT_TROUVE_MS } from '../services/tempsDeLecture';
 import { noterTirage } from '../services/statsJoueur';
 import { noterEntreeBetes, noterPassage, noterSortieBetes } from '../services/journalErreurs';
 import { addXP as addXPToDb, updateStreak } from '../services/learningStore';
@@ -1233,7 +1234,7 @@ export const ClubVerbsPage: React.FC = () => {
 
     autoAdvanceRef.current = setTimeout(() => {
       handleNextTurn(wasCorrect);
-    }, wasCorrect ? 4000 : 5000); // 4s si mot trouvé (+1s de plus), 5s si raté
+    }, wasCorrect ? MOT_TROUVE_MS : 5000); // 5 s si raté
   };
 
   // Resolve after the timer update, using the answers from the current render.
